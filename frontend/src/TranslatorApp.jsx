@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import React, { useState, useEffect, useRef, useCallback } from "react"
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import LanguageLane from "./components/LanguageLane"
 import LanguagePicker from "./components/LanguagePicker"
 import TouchControls from "./components/TouchControls"
@@ -37,9 +37,10 @@ import { playBlip } from "./utils/audio-blip"
 // talkLabel is the on-screen push-to-talk prompt, written in that language so
 // each person reads their own lane's button. simpleLabel is the banner shown
 // while simple-language mode is on. rtl flips the button's direction.
-// listenOnly marks a language with a voice but no speech recognition yet: that
-// lane can hear translations but its talk button is disabled, and talkLabel is
-// shown on the disabled button instead. Keep new languages at the end — lane
+// listenOnly marks a language with a voice but no speech recognition: that
+// lane can hear translations but its talk button is disabled and shows
+// listenOnlyLabel. It is set at runtime for any language missing from the
+// backend's stt_langs (e.g. Italian when its local model isn't installed). Keep new languages at the end — lane
 // state is stored as an index into this list.
 const AVAILABLE_LANGUAGES = [
   {
@@ -97,6 +98,7 @@ const AVAILABLE_LANGUAGES = [
     voice: "tts",
     ttsLang: "it",
     talkLabel: "TIENI PREMUTO PER PARLARE",
+    listenOnlyLabel: "SOLO ASCOLTO",
     simpleLabel: "LINGUAGGIO SEMPLICE ATTIVO",
   },
 ]
@@ -113,7 +115,19 @@ function TranslatorApp({
   config,
   simpleMode = false,
   inputLocked = false,
+  sttLangs = null,
 }) {
+  // Mark languages the backend can't transcribe as listen-only. Until the
+  // backend has answered (sttLangs null), trust the static list. Keyed on a
+  // string because each status poll delivers a new array.
+  const sttKey = sttLangs ? sttLangs.join(",") : null
+  const languages = useMemo(() => {
+    const stt = sttKey === null ? null : sttKey.split(",")
+    return AVAILABLE_LANGUAGES.map((l) =>
+      stt && !stt.includes(l.code) ? { ...l, listenOnly: true } : l,
+    )
+  }, [sttKey])
+
   // Read inside the key handlers via a ref so the listener effect's deps
   // don't change when the boot screen goes away.
   const inputLockedRef = useRef(inputLocked)
@@ -344,7 +358,7 @@ function TranslatorApp({
       // Listen-only lane (no speech recognition for its language): ignore the
       // Z/X keys too, not just the disabled on-screen button. Otherwise the
       // backend would silently transcribe the audio as English.
-      const laneLang = AVAILABLE_LANGUAGES[lane === 1 ? lang1Index : lang2Index]
+      const laneLang = languages[lane === 1 ? lang1Index : lang2Index]
       if (laneLang.listenOnly) return
       stopSpeaking()
 
@@ -360,7 +374,7 @@ function TranslatorApp({
         setActiveLaneRecording(null)
       }
     },
-    [isRecording, stopSpeaking, startRecording, lang1Index, lang2Index],
+    [isRecording, stopSpeaking, startRecording, lang1Index, lang2Index, languages],
   )
 
   const handleRecordStop = useCallback(async () => {
@@ -708,8 +722,8 @@ function TranslatorApp({
 
         <TouchControls
           recordingLane={activeLaneRecording}
-          lang1={AVAILABLE_LANGUAGES[lang1Index]}
-          lang2={AVAILABLE_LANGUAGES[lang2Index]}
+          lang1={languages[lang1Index]}
+          lang2={languages[lang2Index]}
           onStart={handleRecordStart}
           onStop={handleRecordStop}
         />
@@ -724,7 +738,7 @@ function TranslatorApp({
 
       <LanguagePicker
         laneId={pickerLane}
-        languages={AVAILABLE_LANGUAGES}
+        languages={languages}
         currentIndex={pickerLane === 1 ? lang1Index : lang2Index}
         otherIndex={pickerLane === 1 ? lang2Index : lang1Index}
         onSelect={(i) => handleSelectLanguage(pickerLane, i)}

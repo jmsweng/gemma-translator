@@ -22,7 +22,7 @@ import React from "react"
 function TalkButton({ lane, language, recordingLane, onStart, onStop }) {
   const isRecording = recordingLane === lane
   const otherBusy = recordingLane !== null && recordingLane !== lane
-  // No speech recognition for this language yet; talkLabel says so.
+  // No speech recognition for this language; listenOnlyLabel says so.
   const listenOnly = !!language.listenOnly
 
   const handleDown = (e) => {
@@ -51,7 +51,7 @@ function TalkButton({ lane, language, recordingLane, onStart, onStop }) {
       onPointerCancel={handleUp}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {isRecording ? "●" : language.talkLabel}
+      {isRecording ? "●" : listenOnly ? language.listenOnlyLabel || language.talkLabel : language.talkLabel}
     </button>
   )
 }

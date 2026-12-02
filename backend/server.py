@@ -47,6 +47,8 @@ MAX_MODELS = 2
 #   zh  Base             10.9% / 0.21   (Tiny Streaming 13.6% / 0.06)
 #   ar  Tiny Streaming   14.3% / 0.08   (Base 21.0% / 0.36)
 #   ko  Tiny             10.2% / 0.19   (only model; see STT_OPTIONS)
+#   it  Small Streaming  custom fine-tune in backend/models (no official
+#       Italian model); not yet measured this way
 # Base and Korean Tiny are under the non-commercial Moonshine Community License.
 # Names, not enum values, so this module imports without moonshine_voice;
 # backend/download_models.py reads the same map.
@@ -60,10 +62,41 @@ STT_ARCH = {
     "it": "SMALL_STREAMING",
 }
 # Local (custom-trained) STT model directories, loaded directly instead of
-# downloading from Moonshine AI via get_model_for_language().
+# downloading from Moonshine AI via get_model_for_language(). backend/models/ is
+# not in git: copy the exported model folder there on each Pi (see
+# CHANGES_FROM_UPSTREAM.md, section 9). STT_ARCH must match the model's size.
 STT_LOCAL_MODELS = {
     "it": os.path.join(BASE_DIR, "models", "small-streaming-it"),
 }
+# Files a streaming model folder needs. The frontend is either one frontend.ort
+# (what moonshine_voice.lora export + quantize produce) or the split
+# frontend.model.ort + frontend.weights.ort that Moonshine's own models use.
+_LOCAL_STT_FILES = ("encoder.ort", "adapter.ort", "cross_kv.ort", "decoder_kv.ort",
+                    "streaming_config.json", "tokenizer.bin")
+
+
+def local_stt_model_problem(path):
+    """None if path holds a complete streaming model, else what's wrong."""
+    if not os.path.isdir(path):
+        return f"folder not found: {path}"
+    missing = [f for f in _LOCAL_STT_FILES if not os.path.isfile(os.path.join(path, f))]
+    has_frontend = os.path.isfile(os.path.join(path, "frontend.ort")) or all(
+        os.path.isfile(os.path.join(path, f))
+        for f in ("frontend.model.ort", "frontend.weights.ort"))
+    if not has_frontend:
+        missing.append("frontend.ort")
+    return f"missing {', '.join(missing)} in {path}" if missing else None
+
+
+# A language whose local model is missing or incomplete is dropped from STT, so
+# the UI shows it as listen-only (via /api/warmup's stt_langs) instead of the
+# first transcription failing mid-conversation.
+for _lang, _path in STT_LOCAL_MODELS.items():
+    _problem = local_stt_model_problem(_path)
+    if _problem:
+        print(f"[STT] WARNING: no speech recognition for '{_lang}' ({_problem}); "
+              f"it will be listen-only.", flush=True)
+        SUPPORTED_STT_LANGS.discard(_lang)
 # Extra Transcriber options per language (values must be strings). The default
 # max_tokens_per_second (6.5) can cut off valid output in non-Latin scripts.
 # Korean needs more: at 13.0, 4 of 30 FLEURS ko_kr clips were cut off mid-word
@@ -190,10 +223,7 @@ def get_stt_recognizer(language="en"):
         try:
             local_dir = STT_LOCAL_MODELS.get(language)
             if local_dir:
-                if not os.path.isdir(local_dir):
-                    raise FileNotFoundError(
-                        f"Local STT model directory missing for '{language}': {local_dir}"
-                    )
+                # Checked at startup; see local_stt_model_problem().
                 model_path, model_arch = local_dir, arch
             else:
                 model_path, model_arch = get_model_for_language(language, arch)
@@ -506,6 +536,8 @@ def _status_locked():
         "langs": list(_warm["langs"]),
         "steps": [{"id": st["id"], "label": st["label"], "status": st["status"]} for st in steps],
         "error": _warm["error"],
+        # Languages with speech recognition; the UI makes the rest listen-only.
+        "stt_langs": sorted(SUPPORTED_STT_LANGS),
     }
 
 
@@ -651,6 +683,10 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
                 raise ValueError("Missing audio_base64 parameter")
 
             language = data.get('language', 'en')
+            if language not in SUPPORTED_STT_LANGS:
+                # get_stt_recognizer() would fall back to English and return a
+                # confident but wrong transcript.
+                raise ValueError(f"No speech recognition for language '{language}'")
             raw_data = base64.b64decode(audio_b64)
             
             # The browser sends a raw Float32Array buffer

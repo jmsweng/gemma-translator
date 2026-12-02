@@ -44,8 +44,6 @@ def main():
         local_dir = local_models.get(lang)
         if local_dir:
             print(f"[STT] {lang}: {arch.name} (local -> {local_dir})", flush=True)
-            if not os.path.isdir(local_dir):
-                failures.append(f"STT {lang} ({arch.name}): missing local dir {local_dir}")
             continue
         print(f"[STT] {lang}: {arch.name}", flush=True)
         try:
@@ -65,6 +63,16 @@ def main():
             tts.close()
         except Exception as e:
             failures.append(f"TTS {lang} ({tag}, {voice or 'default'}): {e}")
+
+    # Custom models aren't downloadable. server.py drops one that is missing or
+    # incomplete from SUPPORTED_STT_LANGS, so its language is listen-only;
+    # warn rather than fail, since everything else still works.
+    for lang, local_dir in sorted(local_models.items()):
+        problem = server.local_stt_model_problem(local_dir)
+        if problem:
+            print(f"[STT] WARNING: {lang} will be listen-only: {problem}\n"
+                  f"      Copy the exported model folder there and restart the service.",
+                  file=sys.stderr, flush=True)
 
     if failures:
         print("\nSome models could not be downloaded:", file=sys.stderr)

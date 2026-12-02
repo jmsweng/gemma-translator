@@ -128,6 +128,7 @@ function App() {
           config={config}
           simpleMode={simpleMode}
           inputLocked={bootLocked}
+          sttLangs={warmup.status?.stt_langs ?? null}
         />
       </div>
 

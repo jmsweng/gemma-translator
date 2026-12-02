@@ -197,15 +197,30 @@ Upgraded from 0.0.65 (`backend/requirements.txt`, `backend/server.py`).
   generated from `requirements.in` by `pip-compile --generate-hashes` and adds
   `google-crc32c`, a new moonshine-voice dependency.
 
-### 9. Italian output and a scrolling language picker
+### 9. Italian and a scrolling language picker
 
-- **Italian input and output:** Italian is in the language list with both
-  speech synthesis (`it-it`) and speech recognition, using the custom-trained
-  local Moonshine Small Streaming model in `backend/models/small-streaming-it/`.
+- **Italian input and output:** Italian is in the language list with speech
+  synthesis (`it-it`) and speech recognition. Moonshine publishes no Italian
+  model, so recognition uses a custom fine-tuned Moonshine Small Streaming
+  model, loaded from `backend/models/small-streaming-it/` (`STT_LOCAL_MODELS`
+  in `server.py`) instead of being downloaded.
+- **Installing the model:** `backend/models/` is not in git, and
+  `download_models.py` can't fetch it, so copy the exported folder to each Pi,
+  e.g. `scp -r small-streaming-it pi@<pi>:gemma-translator/backend/models/`,
+  then restart the service. The folder needs `encoder.ort`, `adapter.ort`,
+  `cross_kv.ort`, `decoder_kv.ort`, `streaming_config.json`, `tokenizer.bin`
+  and either `frontend.ort` or `frontend.model.ort` + `frontend.weights.ort`.
+- **If the model is missing or incomplete,** the server logs a warning at
+  startup and drops Italian from speech recognition rather than failing on
+  the first transcription. `GET /api/warmup` lists the languages that have
+  recognition (`stt_langs`), and the UI makes any other lane listen-only:
+  its talk button is disabled and reads SOLO ASCOLTO, the Z/X keys do
+  nothing, and its picker tile is marked LISTEN ONLY. `/api/stt` now refuses
+  a language without recognition instead of transcribing it as English.
 - **Scrolling picker:** the picker keeps its tile size (two rows of three)
   and scrolls for more. Tiles select on tap rather than on touch-down, so
   swiping to scroll doesn't pick a language, and a ▼ shows when there's more
-  below. The Italian tile is marked LISTEN ONLY.
+  below.
 
 ### 10. Cancel a misheard translation
 
@@ -240,6 +255,7 @@ Returns the current warm-up job. Fields:
 | `steps` | Each step's `id`, `label` and `status` |
 | `langs` | The lane pair the job is for, in lane order |
 | `loading_langs` | The languages being loaded, as `code` and `name` |
+| `stt_langs` | Languages with speech recognition; the UI makes the rest listen-only |
 | `error` | The first failed step, if any |
 
 ### `POST /api/warmup`
