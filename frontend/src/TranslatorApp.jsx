@@ -92,15 +92,12 @@ const AVAILABLE_LANGUAGES = [
     simpleLabel: "쉬운 말 모드 켜짐",
   },
   {
-    // No Italian STT model exists yet (see claude/italian-stt-handoff.md), so
-    // Italian is output only: others can speak to an Italian listener.
     code: "it",
     name: "Italian",
     voice: "tts",
     ttsLang: "it",
-    talkLabel: "SOLO ASCOLTO",
+    talkLabel: "TIENI PREMUTO PER PARLARE",
     simpleLabel: "LINGUAGGIO SEMPLICE ATTIVO",
-    listenOnly: true,
   },
 ]
 

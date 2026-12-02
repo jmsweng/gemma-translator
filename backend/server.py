@@ -35,7 +35,7 @@ from collections import OrderedDict
 # Language is fixed at recognizer construction, so we lazily build (and cache) one
 # recognizer per language actually used.
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-SUPPORTED_STT_LANGS = {"en", "ar", "es", "ja", "zh", "ko"}
+SUPPORTED_STT_LANGS = {"en", "ar", "es", "ja", "zh", "ko", "it"}
 MAX_MODELS = 2
 # STT model architecture per language, pinned so a moonshine-voice upgrade can't
 # silently swap models. Chosen by transcribing FLEURS test clips (real speakers,
@@ -57,6 +57,12 @@ STT_ARCH = {
     "zh": "BASE",  # more accurate than Tiny Streaming; still well under 1 s per sentence
     "ar": "TINY_STREAMING",
     "ko": "TINY",  # only a non-streaming Tiny exists
+    "it": "SMALL_STREAMING",
+}
+# Local (custom-trained) STT model directories, loaded directly instead of
+# downloading from Moonshine AI via get_model_for_language().
+STT_LOCAL_MODELS = {
+    "it": os.path.join(BASE_DIR, "models", "small-streaming-it"),
 }
 # Extra Transcriber options per language (values must be strings). The default
 # max_tokens_per_second (6.5) can cut off valid output in non-Latin scripts.
@@ -96,8 +102,6 @@ TTS_LANG_MAP = {
     "ja": "ja-jp",
     "zh": "zh-hans",
     "ko": "ko-kr",
-    # Output only for now: there is no Italian STT model yet, so the UI blocks
-    # Italian as an input language (see SUPPORTED_STT_LANGS).
     "it": "it-it",
 }
 # Optional per-language voice override (moonshine-voice voice IDs). Languages not
@@ -184,7 +188,15 @@ def get_stt_recognizer(language="en"):
             del oldest_recognizer
         global _stt_resident
         try:
-            model_path, model_arch = get_model_for_language(language, arch)
+            local_dir = STT_LOCAL_MODELS.get(language)
+            if local_dir:
+                if not os.path.isdir(local_dir):
+                    raise FileNotFoundError(
+                        f"Local STT model directory missing for '{language}': {local_dir}"
+                    )
+                model_path, model_arch = local_dir, arch
+            else:
+                model_path, model_arch = get_model_for_language(language, arch)
             _stt_recognizers[language] = Transcriber(model_path=model_path, model_arch=model_arch,
                                                      options=options or None)
         finally:

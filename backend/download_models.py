@@ -38,8 +38,15 @@ from moonshine_voice import ModelArch, TextToSpeech, get_model_for_language  # n
 def main():
     failures = []
 
+    local_models = getattr(server, "STT_LOCAL_MODELS", {})
     for lang in sorted(server.SUPPORTED_STT_LANGS):
         arch = ModelArch[server.STT_ARCH[lang]]
+        local_dir = local_models.get(lang)
+        if local_dir:
+            print(f"[STT] {lang}: {arch.name} (local -> {local_dir})", flush=True)
+            if not os.path.isdir(local_dir):
+                failures.append(f"STT {lang} ({arch.name}): missing local dir {local_dir}")
+            continue
         print(f"[STT] {lang}: {arch.name}", flush=True)
         try:
             path, _ = get_model_for_language(lang, arch)

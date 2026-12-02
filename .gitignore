@@ -26,3 +26,7 @@ coverage/
 
 # Measured warm-up durations (drives the loading bar ETA)
 backend/.warmup_timings.json
+
+# Local/exported Moonshine .ort speech models
+*.ort
+backend/models/

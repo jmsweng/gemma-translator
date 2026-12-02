@@ -199,12 +199,9 @@ Upgraded from 0.0.65 (`backend/requirements.txt`, `backend/server.py`).
 
 ### 9. Italian output and a scrolling language picker
 
-- **Italian as a listening language:** Italian is in the language list and
-  speaks with the `it-it` voice, so others can speak to an Italian listener.
-  There is no Italian speech recognition yet, so an Italian lane's talk button
-  is disabled and reads SOLO ASCOLTO ("listen only"), and the Z/X keys do
-  nothing on that lane. Otherwise the backend would transcribe the audio as
-  English.
+- **Italian input and output:** Italian is in the language list with both
+  speech synthesis (`it-it`) and speech recognition, using the custom-trained
+  local Moonshine Small Streaming model in `backend/models/small-streaming-it/`.
 - **Scrolling picker:** the picker keeps its tile size (two rows of three)
   and scrolls for more. Tiles select on tap rather than on touch-down, so
   swiping to scroll doesn't pick a language, and a ▼ shows when there's more
