@@ -507,6 +507,130 @@ def start_warmup():
         _start_job_locked("boot", steps, langs)
 
 
+# ---------------------------------------------------------------------------
+# Model downloads
+#
+# The kiosk usually runs offline, and a model that isn't on the Pi only fails
+# when someone picks that language. So after the boot warm-up, a background
+# thread checks that every pinned STT model and TTS voice is on disk. The check
+# reads the file lists and sizes built into moonshine-voice, so it needs no
+# network. If anything is missing and download.moonshine.ai is reachable, it
+# downloads just that; if offline, it checks again every
+# MODEL_DOWNLOAD_RETRY_S seconds until everything is there.
+#
+# moonshine-voice writes each file to a temp file under a file lock and skips
+# files it already has, so this can't clash with a language loading the same
+# model at the same time; that load just waits for the file.
+# Local models (STT_LOCAL_MODELS) can't be downloaded and are skipped.
+AUTO_DOWNLOAD_MODELS = os.environ.get("AUTO_DOWNLOAD_MODELS", "1").strip() != "0"
+MODEL_DOWNLOAD_RETRY_S = 600
+MODEL_DOWNLOAD_HOST = "download.moonshine.ai"
+
+
+def _file_ok(path, size):
+    return os.path.isfile(path) and (not isinstance(size, int) or os.path.getsize(path) == size)
+
+
+def missing_speech_models():
+    """[(kind, lang)] for each pinned STT model or TTS voice not fully on disk."""
+    from moonshine_voice import ModelArch
+    from moonshine_voice import download as mvd
+    missing = []
+    cache = str(mvd._cache_root_dir(None))
+    for lang in sorted(SUPPORTED_STT_LANGS):
+        if lang in STT_LOCAL_MODELS:
+            continue
+        try:
+            info = mvd.find_model_info(lang, ModelArch[STT_ARCH[lang]])
+            groups = [mvd._primary_stt_group(info)]
+            spelling = mvd._spelling_group_for_language(info["language"])
+            if spelling:
+                groups.append(spelling)
+            ok = all(_file_ok(os.path.join(cache, g["base_url"].replace("https://", ""), f["name"]),
+                              f.get("size"))
+                     for g in groups for f in g.get("files", []))
+        except Exception as e:  # e.g. a moonshine-voice upgrade moved things
+            print(f"[Models] Couldn't check STT {lang}: {e}", flush=True)
+            ok = False
+        if not ok:
+            missing.append(("stt", lang))
+    root = mvd.tts_asset_cache_path()
+    for lang, tag in sorted(TTS_LANG_MAP.items()):
+        try:
+            keys = mvd.list_tts_dependency_keys(tag, voice=TTS_VOICE_MAP.get(lang))
+            ok = all(os.path.isfile(os.path.join(root, k))
+                     for k in keys if mvd.is_downloadable_tts_asset_key(k))
+        except Exception as e:
+            print(f"[Models] Couldn't check TTS {lang}: {e}", flush=True)
+            ok = False
+        if not ok:
+            missing.append(("tts", lang))
+    return missing
+
+
+def _download_speech_model(kind, lang):
+    from moonshine_voice import ModelArch, get_model_for_language
+    from moonshine_voice import download as mvd
+    if kind == "stt":
+        get_model_for_language(lang, ModelArch[STT_ARCH[lang]])
+    else:
+        # Fetch the files only; loading the voice would cost memory next to Gemma.
+        keys = mvd.list_tts_dependency_keys(TTS_LANG_MAP[lang], voice=TTS_VOICE_MAP.get(lang))
+        mvd._download_asset_keys(keys, mvd.tts_asset_cache_path(), show_progress=False)
+
+
+def _online(timeout=5):
+    try:
+        socket.create_connection((MODEL_DOWNLOAD_HOST, 443), timeout=timeout).close()
+        return True
+    except OSError:
+        return False
+
+
+def _describe(missing):
+    return ", ".join(f"{LANG_NAMES.get(l, l)} {'speech recognition' if k == 'stt' else 'voice'}"
+                     for k, l in missing)
+
+
+def _model_download_worker():
+    # Let the boot warm-up go first: it loads Gemma and both starting lanes,
+    # downloading their models itself if needed.
+    while warmup_status()["busy"]:
+        time.sleep(2)
+    while True:
+        try:
+            missing = missing_speech_models()
+            if not missing:
+                print("[Models] All speech models are on the device.", flush=True)
+                return
+            if _online():
+                print(f"[Models] Downloading {len(missing)} missing: {_describe(missing)}", flush=True)
+                for kind, lang in missing:
+                    t0 = time.time()
+                    try:
+                        _download_speech_model(kind, lang)
+                        print(f"[Models] Downloaded {_describe([(kind, lang)])} "
+                              f"({time.time() - t0:.0f}s)", flush=True)
+                    except Exception as e:
+                        print(f"[Models] Failed {_describe([(kind, lang)])}: {e}", flush=True)
+                if not missing_speech_models():
+                    print("[Models] All speech models are on the device.", flush=True)
+                    return
+            else:
+                print(f"[Models] {len(missing)} missing ({_describe(missing)}); no internet, "
+                      f"checking again in {MODEL_DOWNLOAD_RETRY_S // 60} min.", flush=True)
+        except Exception as e:
+            print(f"[Models] Check failed: {e}", flush=True)
+        time.sleep(MODEL_DOWNLOAD_RETRY_S)
+
+
+def start_model_downloads():
+    if not AUTO_DOWNLOAD_MODELS:
+        print("[Models] Automatic downloads disabled (AUTO_DOWNLOAD_MODELS=0).", flush=True)
+        return
+    threading.Thread(target=_model_download_worker, daemon=True, name="model-download").start()
+
+
 def _status_locked():
     now = time.time()
     steps = _warm["steps"]
@@ -987,6 +1111,7 @@ if __name__ == '__main__':
             print(f"👉 {protocol}://{local_ip}:{PORT} (Local Network)")
         print(f"===========================================================")
         start_warmup()
+        start_model_downloads()
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:

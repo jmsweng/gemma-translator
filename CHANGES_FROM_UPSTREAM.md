@@ -250,9 +250,22 @@ abandoned translation in the background before starting the next one.
   lowest-quality voices. None of this has been measured on FLEURS yet. Like
   the other non-English models, both are under the non-commercial Moonshine
   Community License.
-- **On an existing Pi,** run `venv/bin/python backend/download_models.py`
-  once while online, or the models download on first use, which needs a
-  network connection.
+- **On an existing Pi,** the new models download automatically the next
+  time the server starts with internet (see section 12).
+
+### 12. Automatic model downloads
+
+After the boot warm-up, a background thread in `server.py` checks that every
+pinned STT model and TTS voice is on the device, comparing file names and
+sizes against the lists built into moonshine-voice, so the check itself needs
+no network. Anything missing is downloaded if `download.moonshine.ai` is
+reachable; if not, it checks again every 10 minutes until everything is
+there. Progress goes to the service log as `[Models]` lines. Only missing
+files are fetched, TTS voices are downloaded without being loaded, and
+moonshine-voice's per-file locks mean a language loading at the same time
+just waits for its file. Local models (`STT_LOCAL_MODELS`) are skipped, and
+`AUTO_DOWNLOAD_MODELS=0` turns this off. `backend/download_models.py` still
+works for fetching everything up front, as `deploy-pi.sh` does.
 
 ## API and configuration added
 
@@ -288,6 +301,7 @@ marked busy.
 |---|---|---|
 | `WARMUP_ENABLED` | `1` | Set to `0` to switch warm-up off; models then load on first use, as upstream |
 | `WARMUP_LANGS` | `ar,en` | Languages to warm at boot (the UI's starting lanes) |
+| `AUTO_DOWNLOAD_MODELS` | `1` | `0` stops the server downloading missing speech models at startup |
 | `WARMUP_LLM_MODEL` | `gemma4-e2b` | Model name for the Gemma warm-up; must match the UI's model name |
 | `WARMUP_LLM_URL` | `http://127.0.0.1:9379/v1/chat/completions` | litert-lm endpoint |
 | `WARMUP_LLM_WAIT` | `180` | Seconds to keep retrying the Gemma warm-up |

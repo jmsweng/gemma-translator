@@ -109,6 +109,7 @@ Warm-up can be configured with environment variables on the API server:
 | :--- | :--- | :--- |
 | `WARMUP_ENABLED` | `1` | Set to `0` to turn warm-up off; models then load on first use |
 | `WARMUP_LANGS` | `ar,en` | Languages to load at boot (should match the UI's starting lanes) |
+| `AUTO_DOWNLOAD_MODELS` | `1` | After boot, download any missing speech models when online; `0` turns this off |
 | `WARMUP_LLM_MODEL` | `gemma4-e2b` | Model name for the Gemma warm-up; must match the model name in Settings |
 | `WARMUP_LLM_URL` | `http://127.0.0.1:9379/v1/chat/completions` | LiteRT-LM endpoint |
 | `WARMUP_LLM_WAIT` | `180` | Seconds to keep retrying the Gemma warm-up |
