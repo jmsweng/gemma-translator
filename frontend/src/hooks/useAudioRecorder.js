@@ -23,6 +23,22 @@ import { getMergedSamples, resample, blobToBase64 } from "../utils/audioHelpers"
 // ScriptProcessorNode is deprecated but used deliberately: it needs no
 // separately-served AudioWorklet module and is fine for short push-to-talk
 // clips on the kiosk's Chromium.
+async function openMic() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    // Browsers only offer the mic on localhost or HTTPS.
+    throw new Error("Microphone unavailable: HTTPS is required when accessing from remote devices")
+  }
+  return navigator.mediaDevices.getUserMedia({ audio: true })
+}
+
+// Plain-language message for the error drawer.
+function micErrorMessage(err) {
+  if (err.name === "NotFoundError") return "No microphone found. Check that it's plugged in."
+  if (err.name === "NotAllowedError") return "Microphone permission was denied."
+  if (err.name === "NotReadableError") return "The microphone is in use or not responding."
+  return err.message || "Microphone access failed"
+}
+
 export function useAudioRecorder() {
   const [isRecording, setIsRecording] = useState(false)
   const [micError, setMicError] = useState(null)
@@ -45,9 +61,7 @@ export function useAudioRecorder() {
   const startRecording = useCallback(async () => {
     setMicError(null)
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-      })
+      const stream = await openMic()
 
       streamRef.current = stream
 
@@ -80,8 +94,7 @@ export function useAudioRecorder() {
       return true
     } catch (err) {
       console.error("Error accessing microphone:", err)
-      const msg = err.message || "Microphone access failed (HTTPS required for remote devices)"
-      setMicError(msg)
+      setMicError(micErrorMessage(err))
       return false
     }
   }, [])

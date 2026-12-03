@@ -215,7 +215,9 @@ function TranslatorApp({
       setTranscriptionData({ source: "Microphone", text: "Access Failed" })
       setTranslationData({
         target: "Error",
-        text: `${micError} (HTTPS is required when accessing from remote devices)`,
+        // The hook explains the HTTPS requirement itself when it applies;
+        // on the kiosk (localhost) that hint was always wrong.
+        text: micError,
       })
     }
   }, [micError])
