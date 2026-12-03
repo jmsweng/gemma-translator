@@ -30,3 +30,7 @@ backend/.warmup_timings.json
 # Local/exported Moonshine .ort speech models
 *.ort
 backend/models/
+
+# Output of tools/eval_stt.py
+eval_stt_results.csv
+voice_samples/

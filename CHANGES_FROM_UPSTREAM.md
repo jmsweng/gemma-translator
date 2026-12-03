@@ -247,7 +247,8 @@ abandoned translation in the background before starting the next one.
   (the other choice, Base, was too slow for Spanish) with
   `max_tokens_per_second` 13.0. Voices are `piper_de_DE-thorsten-medium` and
   `piper_vi_VN-vais1000-medium` rather than the defaults, which are the
-  lowest-quality voices. None of this has been measured on FLEURS yet. Like
+  lowest-quality voices. Measured on FLEURS: German 8.7% errors, Vietnamese
+  11.4%, both fast (see `docs/stt-measurements.md`). Like
   the other non-English models, both are under the non-commercial Moonshine
   Community License.
 - **On an existing Pi,** the new models download automatically the next
@@ -266,6 +267,14 @@ moonshine-voice's per-file locks mean a language loading at the same time
 just waits for its file. Local models (`STT_LOCAL_MODELS`) are skipped, and
 `AUTO_DOWNLOAD_MODELS=0` turns this off. `backend/download_models.py` still
 works for fetching everything up front, as `deploy-pi.sh` does.
+
+### 13. Measurement script
+
+`tools/eval_stt.py` measures speech recognition on FLEURS clips with the
+server's own models and options, and with `--voices` times every voice.
+`docs/stt-measurements.md` explains how to run it and records the results
+behind every model and voice choice. Its output (`eval_stt_results.csv`,
+`voice_samples/`) is git-ignored.
 
 ## API and configuration added
 

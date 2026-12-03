@@ -122,6 +122,8 @@ Warm-up can be configured with environment variables on the API server:
 - `backend/` - Python API server (`server.py` and `requirements.txt`) for Moonshine STT, moonshine-voice TTS, and model proxying.
 - `deploy/` - Parameterizable systemd service unit template (`gemma-translator.service`).
 - `stl/` - STL files for 3D printing the hardware case.
+- `tools/eval_stt.py` - Measures speech recognition accuracy and speed (and voice speed) on the Pi; see `docs/stt-measurements.md`.
+- `docs/stt-measurements.md` - How each language's speech models were chosen, with results and how to re-run the test.
 - `setup.sh` - Automates Python virtual environment creation and dependency installation.
 - `download_model.sh` - Fetches the required LiteRT model.
 - `start.sh` - Multi-process launcher supporting `--prod` and development modes.

@@ -39,18 +39,19 @@ SUPPORTED_STT_LANGS = {"en", "ar", "es", "ja", "zh", "ko", "it", "de", "vi"}
 MAX_MODELS = 2
 # STT model architecture per language, pinned so a moonshine-voice upgrade can't
 # silently swap models. Chosen by transcribing FLEURS test clips (real speakers,
-# known transcripts) on the Pi, 2026-11-22 (30 clips each; error rate, compute s
-# per s of audio):
+# known transcripts) on the Pi with tools/eval_stt.py, 2026-11-22 and (de, vi,
+# it) 2026-12-02 (30 clips each; error rate, compute s per s of audio). Full
+# results and how to re-run: docs/stt-measurements.md.
 #   en  Medium Streaming 12.1% / 0.38   (Base 14.1% / 0.14)
 #   es  Small Streaming   5.8% / 0.20   (Base  2.0% / 0.82: too slow to talk to)
 #   ja  Small Streaming   8.3% / 0.17   (Base 14.6% / 0.20, cut off endings)
 #   zh  Base             10.9% / 0.21   (Tiny Streaming 13.6% / 0.06)
 #   ar  Tiny Streaming   14.3% / 0.08   (Base 21.0% / 0.36)
 #   ko  Tiny             10.2% / 0.19   (only model; see STT_OPTIONS)
-#   it  Small Streaming  custom fine-tune in backend/models (no official
-#       Italian model); not yet measured this way
-#   de  Small Streaming  not yet measured (other choice: Tiny Streaming)
-#   vi  Tiny Streaming   not yet measured (other choice: Base)
+#   de  Small Streaming   8.7% / 0.19   (Tiny Streaming 13.4% / 0.07)
+#   vi  Tiny Streaming   11.4% / 0.07   (Base 12.8% / 0.25)
+#   it  Small Streaming  12.0% / 0.27   (custom fine-tune in backend/models;
+#       no official Italian model)
 # Base and Korean Tiny are under the non-commercial Moonshine Community License.
 # Names, not enum values, so this module imports without moonshine_voice;
 # backend/download_models.py reads the same map.
@@ -118,8 +119,8 @@ STT_OPTIONS = {
     "zh": {"max_tokens_per_second": "13.0"},
     "ar": {"max_tokens_per_second": "13.0"},
     "ko": {"max_tokens_per_second": "26.0", "vad_threshold": "0.6"},
-    # Not measured: Vietnamese has many short syllables per second, so start from
-    # the same cap as the other non-English languages and check for cut-offs.
+    # Vietnamese has many short syllables per second; at 13.0 no FLEURS clip
+    # was cut off (2026-12-02).
     "vi": {"max_tokens_per_second": "13.0"},
 }
 # Optional VAD threshold override for testing, applied to every language
@@ -151,8 +152,9 @@ TTS_LANG_MAP = {
 TTS_VOICE_MAP = {
     "zh": "kokoro_zf_xiaoxiao",  # 晓晓 — soft, gentle female Mandarin
     # The defaults are the first voice alphabetically: an x_low German voice and
-    # a low Vietnamese one. These are the medium-quality voices, not yet
-    # compared by ear on the Pi.
+    # a low Vietnamese one. The medium voices take 0.13-0.14 s per s of speech
+    # on the Pi vs 0.08-0.10 for those, under 0.1 s later to start speaking
+    # (docs/stt-measurements.md).
     "de": "piper_de_DE-thorsten-medium",
     "vi": "piper_vi_VN-vais1000-medium",
 }
