@@ -35,7 +35,7 @@ from collections import OrderedDict
 # Language is fixed at recognizer construction, so we lazily build (and cache) one
 # recognizer per language actually used.
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-SUPPORTED_STT_LANGS = {"en", "ar", "es", "ja", "zh", "ko", "it"}
+SUPPORTED_STT_LANGS = {"en", "ar", "es", "ja", "zh", "ko", "it", "de", "vi"}
 MAX_MODELS = 2
 # STT model architecture per language, pinned so a moonshine-voice upgrade can't
 # silently swap models. Chosen by transcribing FLEURS test clips (real speakers,
@@ -49,6 +49,8 @@ MAX_MODELS = 2
 #   ko  Tiny             10.2% / 0.19   (only model; see STT_OPTIONS)
 #   it  Small Streaming  custom fine-tune in backend/models (no official
 #       Italian model); not yet measured this way
+#   de  Small Streaming  not yet measured (other choice: Tiny Streaming)
+#   vi  Tiny Streaming   not yet measured (other choice: Base)
 # Base and Korean Tiny are under the non-commercial Moonshine Community License.
 # Names, not enum values, so this module imports without moonshine_voice;
 # backend/download_models.py reads the same map.
@@ -60,6 +62,8 @@ STT_ARCH = {
     "ar": "TINY_STREAMING",
     "ko": "TINY",  # only a non-streaming Tiny exists
     "it": "SMALL_STREAMING",
+    "de": "SMALL_STREAMING",  # same size as es/ja
+    "vi": "TINY_STREAMING",  # Base is the only other model, and was too slow for es
 }
 # Local (custom-trained) STT model directories, loaded directly instead of
 # downloading from Moonshine AI via get_model_for_language(). backend/models/ is
@@ -114,6 +118,9 @@ STT_OPTIONS = {
     "zh": {"max_tokens_per_second": "13.0"},
     "ar": {"max_tokens_per_second": "13.0"},
     "ko": {"max_tokens_per_second": "26.0", "vad_threshold": "0.6"},
+    # Not measured: Vietnamese has many short syllables per second, so start from
+    # the same cap as the other non-English languages and check for cut-offs.
+    "vi": {"max_tokens_per_second": "13.0"},
 }
 # Optional VAD threshold override for testing, applied to every language
 # (including Korean's 0.6 above), e.g. STT_VAD_THRESHOLD=0.6 ./start.sh
@@ -136,11 +143,18 @@ TTS_LANG_MAP = {
     "zh": "zh-hans",
     "ko": "ko-kr",
     "it": "it-it",
+    "de": "de-de",
+    "vi": "vi-vn",
 }
 # Optional per-language voice override (moonshine-voice voice IDs). Languages not
 # listed here use moonshine's default voice for that language.
 TTS_VOICE_MAP = {
     "zh": "kokoro_zf_xiaoxiao",  # 晓晓 — soft, gentle female Mandarin
+    # The defaults are the first voice alphabetically: an x_low German voice and
+    # a low Vietnamese one. These are the medium-quality voices, not yet
+    # compared by ear on the Pi.
+    "de": "piper_de_DE-thorsten-medium",
+    "vi": "piper_vi_VN-vais1000-medium",
 }
 _tts_engines = OrderedDict()  # our-lang-code -> TextToSpeech
 # RLock (reentrant): handle_tts holds the lock across get_tts_engine() + synthesis,
@@ -276,7 +290,7 @@ WARMUP_TIMINGS_PATH = os.path.join(BASE_DIR, ".warmup_timings.json")
 DEFAULT_ETAS = {"llm": 45.0, "stt": 12.0, "tts": 14.0}
 LANG_NAMES = {"ar": "Arabic", "en": "English", "es": "Spanish",
               "ja": "Japanese", "zh": "Chinese", "ko": "Korean",
-              "it": "Italian"}
+              "it": "Italian", "de": "German", "vi": "Vietnamese"}
 
 # One condition variable guards all warm-up state. Never wait on _stt_lock /
 # _tts_lock while holding it (a load can hold those for many seconds); use the

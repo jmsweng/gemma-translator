@@ -236,6 +236,24 @@ replaces one still in flight, so a late reply can't overwrite the newer
 result. The backend proxy still waits for litert-lm, so Gemma may finish the
 abandoned translation in the background before starting the next one.
 
+### 11. German and Vietnamese
+
+- **Two more languages, both directions:** German and Vietnamese have
+  Moonshine speech recognition and Piper voices in moonshine-voice 0.1.6, so
+  they were added to the language list with talk buttons, picker tiles and
+  loading-bar text in every UI language.
+- **Models (`server.py`):** German uses Small Streaming (like Spanish and
+  Japanese; the other choice is Tiny Streaming) and Vietnamese Tiny Streaming
+  (the other choice, Base, was too slow for Spanish) with
+  `max_tokens_per_second` 13.0. Voices are `piper_de_DE-thorsten-medium` and
+  `piper_vi_VN-vais1000-medium` rather than the defaults, which are the
+  lowest-quality voices. None of this has been measured on FLEURS yet. Like
+  the other non-English models, both are under the non-commercial Moonshine
+  Community License.
+- **On an existing Pi,** run `venv/bin/python backend/download_models.py`
+  once while online, or the models download on first use, which needs a
+  network connection.
+
 ## API and configuration added
 
 ### `GET /api/warmup`

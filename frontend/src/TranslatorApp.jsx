@@ -101,6 +101,22 @@ const AVAILABLE_LANGUAGES = [
     listenOnlyLabel: "SOLO ASCOLTO",
     simpleLabel: "LINGUAGGIO SEMPLICE ATTIVO",
   },
+  {
+    code: "de",
+    name: "German",
+    voice: "tts",
+    ttsLang: "de",
+    talkLabel: "ZUM SPRECHEN HALTEN",
+    simpleLabel: "EINFACHE SPRACHE AN",
+  },
+  {
+    code: "vi",
+    name: "Vietnamese",
+    voice: "tts",
+    ttsLang: "vi",
+    talkLabel: "GIỮ ĐỂ NÓI",
+    simpleLabel: "CHẾ ĐỘ NGÔN NGỮ ĐƠN GIẢN BẬT",
+  },
 ]
 
 // Translation system prompts. Both demand a bare {"translation": ...} object;
