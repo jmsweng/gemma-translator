@@ -124,6 +124,7 @@ Warm-up can be configured with environment variables on the API server:
 - `stl/` - STL files for 3D printing the hardware case.
 - `tools/eval_stt.py` - Measures speech recognition accuracy and speed (and voice speed) on the Pi; see `docs/stt-measurements.md`.
 - `docs/stt-measurements.md` - How each language's speech models were chosen, with results and how to re-run the test.
+- `docs/case-software-plan.md` - Software plan for the handheld battery case: X1200 UPS setup and safe shutdown, reSpeaker audio, battery indicator and battery-saving features.
 - `setup.sh` - Automates Python virtual environment creation and dependency installation.
 - `download_model.sh` - Fetches the required LiteRT model.
 - `start.sh` - Multi-process launcher supporting `--prod` and development modes.
