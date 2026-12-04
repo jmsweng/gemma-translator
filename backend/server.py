@@ -28,6 +28,10 @@ import socket
 import ssl
 import time
 
+import atexit
+import shutil
+import subprocess
+import tempfile
 import threading
 from collections import OrderedDict
 
@@ -48,6 +52,132 @@ except ValueError:
 # Battery status written by tools/x1200_monitor.py (handheld case).
 BATTERY_STATUS_FILE = os.environ.get("X1200_STATUS_FILE", "/run/x1200/status.json")
 BATTERY_STALE_S = 120
+
+# Handheld Phase 4: backlight dimming/off and idle auto power-off.
+def _env_int(name, default):
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+_raw_bl_gpio = os.environ.get("BACKLIGHT_GPIO", "").strip()
+try:
+    BACKLIGHT_GPIO = int(_raw_bl_gpio) if _raw_bl_gpio else None
+except ValueError:
+    BACKLIGHT_GPIO = None
+BACKLIGHT_DIM_PERCENT = max(1, min(99, _env_int("BACKLIGHT_DIM_PERCENT", 20)))
+IDLE_SCREEN_OFF_SECONDS = max(0, _env_int("IDLE_SCREEN_OFF_SECONDS", 120))
+IDLE_POWEROFF_MINUTES = max(0, _env_int("IDLE_POWEROFF_MINUTES", 20))
+POWEROFF_REQUEST_FILE = os.environ.get(
+    "X1200_POWEROFF_FILE",
+    os.path.join(os.path.dirname(BATTERY_STATUS_FILE) or "/run/x1200", "poweroff_request"),
+)
+BACKLIGHT_PWM_SCRIPT = os.path.realpath(os.path.join(BASE_DIR, "..", "tools", "backlight_pwm.py"))
+
+
+class BacklightController:
+    """Thread-safe backlight control via pinctrl (on/off) and tools/backlight_pwm.py."""
+
+    def __init__(self, gpio=BACKLIGHT_GPIO):
+        self.gpio = gpio
+        self._lock = threading.Lock()
+        self._brightness = 100
+        self._pwm_proc = None
+
+    @property
+    def available(self):
+        return self.gpio is not None and shutil.which("pinctrl") is not None
+
+    @property
+    def pwm_supported(self):
+        return (
+            self.available
+            and os.path.isfile("/usr/bin/python3")
+            and os.path.isfile(BACKLIGHT_PWM_SCRIPT)
+            and (os.path.exists("/dev/gpiochip0") or os.path.exists("/dev/gpiochip4"))
+        )
+
+    def _stop_pwm_locked(self):
+        if self._pwm_proc is None:
+            return
+        if self._pwm_proc.poll() is None:
+            self._pwm_proc.terminate()
+            try:
+                self._pwm_proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self._pwm_proc.kill()
+                self._pwm_proc.wait(timeout=1)
+        self._pwm_proc = None
+
+    def set_brightness(self, level):
+        level = max(0, min(100, int(level)))
+        with self._lock:
+            self._stop_pwm_locked()
+            if not self.available:
+                self._brightness = 100
+                return self._brightness
+            if level == 0:
+                subprocess.run(
+                    ["pinctrl", "set", str(self.gpio), "op", "dl"],
+                    check=False, timeout=2,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                self._brightness = 0
+            elif level >= 100:
+                subprocess.run(
+                    ["pinctrl", "set", str(self.gpio), "no", "pd"],
+                    check=False, timeout=2,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                self._brightness = 100
+            elif self.pwm_supported:
+                proc = subprocess.Popen(
+                    ["/usr/bin/python3", BACKLIGHT_PWM_SCRIPT, str(self.gpio), str(level)],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                time.sleep(0.05)
+                if proc.poll() is not None and proc.returncode != 0:
+                    subprocess.run(
+                        ["pinctrl", "set", str(self.gpio), "no", "pd"],
+                        check=False, timeout=2,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    )
+                    self._brightness = 100
+                else:
+                    self._pwm_proc = proc
+                    self._brightness = level
+            else:
+                subprocess.run(
+                    ["pinctrl", "set", str(self.gpio), "no", "pd"],
+                    check=False, timeout=2,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                self._brightness = 100
+            return self._brightness
+
+    def cleanup(self):
+        if self.available:
+            self.set_brightness(100)
+
+    def status(self):
+        with self._lock:
+            brightness = self._brightness
+        return {
+            "available": self.available,
+            "pwm_supported": self.pwm_supported,
+            "brightness": brightness,
+            "dim_percent": BACKLIGHT_DIM_PERCENT,
+            "idle_screen_off_seconds": IDLE_SCREEN_OFF_SECONDS,
+            "idle_poweroff_minutes": IDLE_POWEROFF_MINUTES,
+        }
+
+
+_backlight = BacklightController()
+atexit.register(_backlight.cleanup)
 # STT model architecture per language, pinned so a moonshine-voice upgrade can't
 # silently swap models. Chosen by transcribing FLEURS test clips (real speakers,
 # known transcripts) on the Pi with tools/eval_stt.py, 2026-11-22 and (de, vi,
@@ -1050,6 +1180,71 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def handle_backlight(self):
+        client_ip = self.client_address[0]
+        if client_ip not in ('127.0.0.1', '::1', 'localhost'):
+            self.send_response(403)
+            self.end_headers()
+            self.wfile.write(b'Forbidden: backlight control is only accessible locally')
+            return
+        try:
+            if self.command == 'POST':
+                n = int(self.headers.get('Content-Length', 0))
+                data = json.loads(self.rfile.read(n).decode('utf-8')) if n else {}
+                if 'brightness' not in data or isinstance(data['brightness'], bool):
+                    raise ValueError('brightness must be an integer 0..100')
+                _backlight.set_brightness(int(data['brightness']))
+            payload = json.dumps(_backlight.status()).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        except Exception as e:
+            self.send_response(400)
+            self.end_headers()
+            self.wfile.write(str(e).encode('utf-8'))
+
+    def handle_poweroff(self):
+        client_ip = self.client_address[0]
+        if client_ip not in ('127.0.0.1', '::1', 'localhost'):
+            self.send_response(403)
+            self.end_headers()
+            self.wfile.write(b'Forbidden: poweroff is only accessible locally')
+            return
+        try:
+            n = int(self.headers.get('Content-Length', 0))
+            data = json.loads(self.rfile.read(n).decode('utf-8')) if n else {}
+            reason = str(data.get('reason') or 'idle')
+            directory = os.path.dirname(POWEROFF_REQUEST_FILE) or '.'
+            fd, tmp = tempfile.mkstemp(dir=directory, prefix='.poweroff-')
+            try:
+                with os.fdopen(fd, 'w') as f:
+                    json.dump({'reason': reason, 'requested_at': int(time.time())}, f)
+                os.chmod(tmp, 0o644)
+                os.replace(tmp, POWEROFF_REQUEST_FILE)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
+            payload = json.dumps({'ok': True}).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        except Exception as e:
+            payload = json.dumps({'ok': False, 'error': str(e)}).encode('utf-8')
+            self.send_response(503)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
     def do_POST(self):
         if self.path.startswith('/proxy'):
             self.handle_proxy()
@@ -1062,6 +1257,12 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
             return
         if self.path.startswith('/api/volume'):
             self.handle_volume()
+            return
+        if self.path.startswith('/api/backlight'):
+            self.handle_backlight()
+            return
+        if self.path.startswith('/api/poweroff'):
+            self.handle_poweroff()
             return
         
         self.send_response(404)
@@ -1086,6 +1287,10 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
 
         if self.path.startswith('/api/battery'):
             self.handle_battery()
+            return
+
+        if self.path.startswith('/api/backlight'):
+            self.handle_backlight()
             return
 
         # Clean path to serve static files (strip any ?query cache-buster)
@@ -1173,6 +1378,8 @@ if __name__ == '__main__':
         if local_ip != "localhost":
             print(f"👉 {protocol}://{local_ip}:{PORT} (Local Network)")
         print(f"===========================================================")
+        if _backlight.available:
+            _backlight.set_brightness(100)
         start_warmup()
         start_model_downloads()
         try:

@@ -5,11 +5,12 @@ After=multi-user.target
 [Service]
 Type=simple
 User=root
+Group={{USER}}
 # Settings such as X1200_PLD_ACTIVE_HIGH and the shutdown thresholds.
 EnvironmentFile=-{{PROJECT_DIR}}/.env.handheld
 ExecStart=/usr/bin/python3 {{PROJECT_DIR}}/tools/x1200_monitor.py
 RuntimeDirectory=x1200
-RuntimeDirectoryMode=0755
+RuntimeDirectoryMode=0775
 Restart=always
 RestartSec=5
 

@@ -9,7 +9,7 @@ The compact handheld case (v2) adds new hardware to the kiosk:
 
 This plan lists the software changes the case needs, in the order they should be done. Phase 1 must be finished before the device runs on battery unattended, because without it the cells can run flat mid-write and corrupt the SD card.
 
-**Status:** phases 1–3 are implemented. Set them up with `./deploy-pi.sh --handheld`, which is off by default because `PSU_MAX_CURRENT=5000` is only safe with a supply that can really deliver 5 A. Settings (volume, battery thresholds, power-pin polarity) live in `.env.handheld` in the project folder, copied from `deploy/handheld.env`. Phase 4 is not started.
+**Status:** phases 1–4 (items 1–5) are implemented. Set them up with `./deploy-pi.sh --handheld`, which is off by default because `PSU_MAX_CURRENT=5000` is only safe with a supply that can really deliver 5 A. Settings (volume, battery thresholds, power-pin polarity, idle/backlight timers) live in `.env.handheld` in the project folder, copied from `deploy/handheld.env`. Discharge measurements (Phase 4 item 7) and the hardware checklist are still pending.
 
 **Still to check on the real hardware:**
 - the power-pin polarity (`X1200_PLD_ACTIVE_HIGH`)
@@ -39,7 +39,7 @@ Add a small service that is the only thing reading the X1200. Then the web serve
 - **`tools/x1200_monitor.py`**, run by **`deploy/x1200-monitor.service`** as root, because it needs to call `shutdown`. It runs on the system Python with `smbus2`, and reads the power pin with Raspberry Pi OS's `pinctrl` tool, so it needs no GPIO library.
 - **Every 30 s it reads:**
   - Cell voltage and state of charge from the gauge at `0x36`. The gauge is a Maxim chip in the MAX17040 family: VCELL is register `0x02` and SOC is register `0x04`, which is what Geekworm's `bat.py` reads. Check this against Geekworm's script on the real board.
-  - Whether external power is present. Community scripts use GPIO 6 as the X1200's power-loss signal. Check the pin and its polarity on the real board before relying on it.
+  - Whether external power is present. Community scripts use GPIO 6 as the X1200's power-loss signal. `read_on_ac()` configures GPIO 6 as an input (`pinctrl set 6 ip pn`) if it is unconfigured (`no` / `| --`) after boot. Check its polarity on the real board before relying on it.
 - **It writes** `/run/x1200/status.json` atomically (write to a temp file, then rename), for example:
 
   ```json
@@ -67,7 +67,7 @@ Recording and playback both happen in Chromium (`getUserMedia` and `new Audio()`
 
    This also matters for echo cancellation. The reSpeaker can only remove its own speaker sound from the mics if playback goes out through the reSpeaker.
 2. **Use the speech-recognition channel.** The default USB firmware sends two processed channels: channel 0 is tuned for calls ("conference") and channel 1 for speech recognition ("ASR"). Chromium would mix the two.
-   - `deploy/pipewire/91-respeaker-asr.conf` adds a mono virtual source, `respeaker_asr`, that passes only channel 1.
+   - `deploy/pipewire/91-respeaker-asr.conf` adds a mono virtual source, `respeaker_asr`, that passes only channel 1 (omitting `node.dont-reconnect` so it attaches once WirePlumber exposes the USB card after boot).
    - `deploy-pi.sh --handheld` installs it with the reSpeaker's source name filled in. The reSpeaker must be plugged in during deploy.
 3. **Stop Chromium processing the audio again.** `frontend/src/hooks/useAudioRecorder.js` calls `getUserMedia({ audio: true })`, which turns on Chromium's own echo cancellation, noise suppression and automatic gain control. The reSpeaker already does all three, and doing them twice usually makes recognition worse. Request:
 
@@ -76,10 +76,11 @@ Recording and playback both happen in Chromium (`getUserMedia` and `new Audio()`
    ```
 
    This applies only when the default microphone's name matches reSpeaker/XVF3800/Seeed, so other microphones keep Chromium's processing. If the request fails, it falls back to `{ audio: true }`.
-4. **Cap the volume.**
-   - `start.sh` sets the system volume to `1.0` on every start. Change it to a configurable default, e.g. `VOLUME_DEFAULT=0.6`.
-   - Use `wpctl set-volume -l <max>` so the volume can't go above a `VOLUME_MAX`, e.g. `0.75`.
-   - `handle_volume` in `backend/server.py` steps 5 % at a time with no ceiling, and `wpctl` allows going past 100 %. Clamp it to the same `VOLUME_MAX`, and apply the cap to the `pactl` and `amixer` fallbacks too.
+4. **Cap the volume and lift the XVF3800's `'PCM',1` mixer.**
+   - The XVF3800's Linux USB audio defaults `'PCM',1` to `-20 dB` (`40/60`) while PipeWire drives `'PCM',0`. `start.sh` and `deploy-pi.sh --handheld` set `'PCM',1` to `100%` (`0 dB`).
+   - `deploy/handheld.env` sets `VOLUME_DEFAULT=0.9` and `VOLUME_MAX=1.0`.
+   - Use `wpctl set-volume -l <max>` so the volume can't go above `VOLUME_MAX`.
+   - `handle_volume` in `backend/server.py` steps 5 % at a time and clamps to `VOLUME_MAX` (including `pactl` and `amixer` fallbacks).
 
    Pick the final numbers by ear on the real speakers. The aim is no distortion and no big current spikes on the battery. The speakers are rated 2 W each.
 5. **Check speech quality.** The reSpeaker plays at 16 kHz, and the Piper voices are 22 kHz. PipeWire resamples automatically, so nothing breaks, but listen to each language once for dullness or artifacts.
@@ -115,9 +116,9 @@ Expected runtime on two 2200 mAh cells (about 13 Wh usable) is about 2.5–3 h w
 In order of benefit for the effort:
 
 1. **Idle screen-off.** After a set time with no touch and no talk-button use (`IDLE_SCREEN_OFF_SECONDS`, e.g. 120 s, configurable in Settings), turn the screen's backlight off. Any touch wakes it, and that first touch doesn't press a button.
-   - **First, find out how the 52Pi KZ-0060's backlight is controlled** (a GPIO pin, PWM, or always on). Blanking the picture alone (e.g. X DPMS) leaves an SPI screen's backlight lit, so it saves almost nothing.
-   - If the backlight can only be switched, not dimmed, skip the dimming step and go straight to off.
-2. **Dim before off.** At half the idle time, drop the backlight to a low level, if it supports PWM.
+   - **Confirmed on hardware:** the 52Pi KZ-0060 (MHS35) backlight is controlled by **GPIO 18 (Pin 12)**, active-high (`pinctrl set 18 op dl` turns it off; `pinctrl set 18 no pd` restores it).
+   - **Smooth dimming confirmed:** 500 Hz PWM via `lgpio` (`tools/backlight_pwm.py`) dims smoothly without flicker or whine; **20%** (`BACKLIGHT_DIM_PERCENT=20`) is used for idle dimming before screen-off.
+2. **Dim before off.** At half the idle time, drop the backlight to `BACKLIGHT_DIM_PERCENT` (20%) via PWM.
 3. **Auto power-off when idle on battery.** After `IDLE_POWEROFF_MINUTES` (e.g. 20) with no use and no external power, show a 30 s "Turning off — touch to keep it on" countdown, then shut down cleanly through the same path as the low-battery shutdown. This stops a forgotten device from draining the cells.
 4. **Turn off radios that aren't used.** The kiosk runs offline, so Wi-Fi and Bluetooth can be off while on battery: `rfkill block wifi bluetooth` from the monitor service when `on_ac` is false, and unblocked again on external power. Updates and model downloads still work when plugged in. Make this a setting, `RADIOS_OFF_ON_BATTERY=1`, so it can be disabled for remote debugging.
 5. **Turn off the board LEDs.** Turn off the Pi's power and activity LEDs (`dtparam=pwr_led_trigger=none` and similar in `config.txt`). A small saving, but free.
@@ -127,7 +128,8 @@ In order of benefit for the effort:
 
 ## Testing checklist
 
-- [ ] `i2cdetect -y 1` lists `0x36`. `/run/x1200/status.json` updates every 30 s, and its voltage matches a multimeter on a cell within 0.05 V.
+- [x] `i2cdetect -y 1` lists `0x36`. `/run/x1200/status.json` updates every 30 s.
+- [ ] Cell voltage in `/run/x1200/status.json` matches a multimeter on a cell within 0.05 V.
 - [ ] Unplugging and plugging the charger flips `on_ac` within one reading.
 - [ ] Low-battery shutdown: test with the threshold temporarily set high (e.g. 3.9 V). The shutdown notice shows, the Pi halts cleanly, and the X1200 cuts power.
 - [ ] Power button: a single press shuts down cleanly from the kiosk, and a press starts it again.
@@ -139,6 +141,6 @@ In order of benefit for the effort:
 
 ## Open questions
 
-- How is the KZ-0060's backlight controlled? This decides how much the idle screen-off saves.
+- ~~How is the KZ-0060's backlight controlled?~~ Answered: active-high on GPIO 18 (Pin 12), with smooth 500 Hz PWM dimming via `lgpio` (20% idle dim).
 - Which GPIO pin and polarity signal external power on this X1200 revision?
 - Is the reSpeaker's 4-pin PH2.0 port (the same USB audio as its USB-C port) a better cable route in the case than USB-C? It depends on whether that connector exits sideways or upward, and whether its 5 V pin powers the board.

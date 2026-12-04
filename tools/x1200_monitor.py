@@ -40,6 +40,7 @@ import argparse
 import collections
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -61,6 +62,11 @@ PLD_ACTIVE_HIGH = os.environ.get("X1200_PLD_ACTIVE_HIGH", "1") != "0"
 SHUTDOWN_V = env_float("X1200_SHUTDOWN_V", 3.20)
 SHUTDOWN_PCT = env_float("X1200_SHUTDOWN_PCT", 3)
 STATUS_FILE = os.environ.get("X1200_STATUS_FILE", "/run/x1200/status.json")
+POWEROFF_FILE = os.environ.get(
+    "X1200_POWEROFF_FILE",
+    os.path.join(os.path.dirname(STATUS_FILE) or "/run/x1200", "poweroff_request"),
+)
+RADIOS_OFF_ON_BATTERY = os.environ.get("RADIOS_OFF_ON_BATTERY", "0") == "1"
 READ_INTERVAL = env_float("X1200_READ_INTERVAL", 30)
 
 # Shut down at this voltage even if external power seems connected.
@@ -135,6 +141,14 @@ def read_on_ac(gpio=PLD_GPIO, active_high=PLD_ACTIVE_HIGH):
     try:
         out = subprocess.run(["pinctrl", "get", str(gpio)], capture_output=True,
                              text=True, timeout=3).stdout
+        if "| --" in out:
+            # On Pi 5 a fresh boot leaves unconfigured GPIOs as "no" (| --);
+            # configure as input with no pull so the X1200 PLD signal is read.
+            subprocess.run(["pinctrl", "set", str(gpio), "ip", "pn"],
+                           check=False, timeout=3,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            out = subprocess.run(["pinctrl", "get", str(gpio)], capture_output=True,
+                                 text=True, timeout=3).stdout
     except (OSError, subprocess.TimeoutExpired):
         return None
     # e.g. " 6: ip    pu | hi // GPIO6 = input"
@@ -197,6 +211,61 @@ def is_low(voltage, percent):
     return voltage <= SHUTDOWN_V or percent <= SHUTDOWN_PCT
 
 
+def set_radios(blocked, dry_run=False):
+    """Block or unblock Wi-Fi and Bluetooth via rfkill."""
+    rfkill = shutil.which("rfkill") or "/usr/sbin/rfkill"
+    if blocked:
+        log("radios: blocking wifi and bluetooth (on battery)")
+    else:
+        log("radios: unblocking wifi and bluetooth (external power)")
+    if dry_run:
+        return
+    try:
+        subprocess.run(
+            [rfkill, "block" if blocked else "unblock", "wifi", "bluetooth"],
+            check=False, timeout=5,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except OSError as e:
+        log(f"radios: rfkill failed ({e})")
+
+
+def consume_poweroff_request(path=POWEROFF_FILE):
+    """Read and remove a pending power-off request file, or return None."""
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            data = {"reason": "idle"}
+    except (OSError, ValueError):
+        data = {"reason": "idle"}
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+    return data
+
+
+def perform_shutdown(status, reason, notice_s, dry_run, gauge=None, check_hard_floor=False):
+    """Announce shutdown in STATUS_FILE, wait notice_s, then power off."""
+    write_status(dict(status, shutting_down=True, shutdown_reason=reason))
+    if notice_s > 0:
+        time.sleep(notice_s)
+    if read_on_ac() is True:
+        if not check_hard_floor or (gauge and (gauge.read() or (0, 0))[0] > HARD_FLOOR_V):
+            log("external power connected: shutdown cancelled")
+            write_status(dict(status, shutting_down=False))
+            return False
+    if dry_run:
+        log("dry run: not shutting down")
+        write_status(dict(status, shutting_down=False))
+        return False
+    subprocess.run(["systemctl", "poweroff"], check=False)
+    return True
+
+
 def build_status(reading, on_ac, minutes_left):
     if reading is None:
         return {"available": False}
@@ -219,6 +288,7 @@ def run(once=False, dry_run=False):
     rate = RateEstimator()
     low_count = 0
     last_ac = None
+    last_radio_blocked = None
     last_logged = 0.0
 
     while True:
@@ -242,6 +312,12 @@ def run(once=False, dry_run=False):
             return 0
         write_status(status)
 
+        if RADIOS_OFF_ON_BATTERY and reading is not None and on_ac is not None:
+            want_blocked = (on_ac is False)
+            if want_blocked != last_radio_blocked:
+                set_radios(want_blocked, dry_run=dry_run)
+                last_radio_blocked = want_blocked
+
         if reading is not None and now - last_logged >= 300:
             log(f"{reading[1]:.0f}% {reading[0]:.3f} V, on_ac={on_ac}")
             last_logged = now
@@ -259,21 +335,26 @@ def run(once=False, dry_run=False):
         if low_count >= LOW_READINGS_TO_SHUTDOWN:
             v, p = reading
             log(f"battery empty ({p:.0f}%, {v:.3f} V): shutting down in {SHUTDOWN_NOTICE_S} s")
-            write_status(dict(status, shutting_down=True))
-            time.sleep(SHUTDOWN_NOTICE_S)
-            # Power may have come back during the notice.
-            if read_on_ac() is True and (gauge.read() or (0, 0))[0] > HARD_FLOOR_V:
-                log("external power connected: shutdown cancelled")
-                low_count = 0
-                continue
-            if dry_run:
-                log("dry run: not shutting down")
-                low_count = 0
-            else:
-                subprocess.run(["systemctl", "poweroff"], check=False)
+            if perform_shutdown(status, reason="low_battery", notice_s=SHUTDOWN_NOTICE_S,
+                                dry_run=dry_run, gauge=gauge, check_hard_floor=True):
                 return 0
+            low_count = 0
 
-        time.sleep(READ_INTERVAL)
+        deadline = time.time() + READ_INTERVAL
+        while True:
+            req = consume_poweroff_request()
+            if req is not None:
+                reason = str(req.get("reason") or "idle")
+                if reason == "idle" and read_on_ac() is True:
+                    log("idle power-off ignored: external power connected")
+                else:
+                    log(f"power-off requested ({reason}): shutting down")
+                    if perform_shutdown(status, reason=reason, notice_s=2, dry_run=dry_run):
+                        return 0
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                break
+            time.sleep(min(1.0, remaining))
 
 
 def main():

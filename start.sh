@@ -114,6 +114,13 @@ if command -v pactl &> /dev/null; then
     fi
 fi
 
+# XVF3800 Linux USB audio defaults 'PCM',1 to -20 dB (40/60) while PipeWire
+# only drives 'PCM',0. Lift 'PCM',1 to 100% (0 dB) so playback isn't quiet.
+RESPEAKER_CARD="$(grep -i -E 'xvf|respeaker|seeed' /proc/asound/cards 2>/dev/null | awk '{print $1; exit}' || true)"
+if [ -n "$RESPEAKER_CARD" ] && command -v amixer &> /dev/null; then
+    amixer -c "$RESPEAKER_CARD" sset 'PCM',1 100% >/dev/null 2>&1 || true
+fi
+
 # Set the system volume (VOLUME_DEFAULT, never above VOLUME_MAX)
 echo "[start.sh] Setting system volume to ${VOLUME_DEFAULT} (max ${VOLUME_MAX})..."
 wpctl set-volume -l "$VOLUME_MAX" @DEFAULT_AUDIO_SINK@ "$VOLUME_DEFAULT" \

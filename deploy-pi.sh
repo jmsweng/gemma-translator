@@ -95,7 +95,7 @@ if [ "$HANDHELD" -eq 1 ]; then
     fi
 
     if command -v apt-get &> /dev/null; then
-        sudo apt-get install -y i2c-tools python3-smbus2
+        sudo apt-get install -y i2c-tools python3-smbus2 python3-lgpio
     fi
 
     # The X1200's battery gauge is on I2C bus 1 (address 0x36).
@@ -112,6 +112,20 @@ if [ "$HANDHELD" -eq 1 ]; then
         echo "usb_max_current_enable=1" | sudo tee -a "$CONFIG_TXT" > /dev/null
         echo "[INFO] Added usb_max_current_enable=1 to ${CONFIG_TXT}."
         NEEDS_REBOOT=1
+    fi
+
+    # Turn off the Pi 5 power and activity LEDs to save a few milliwatts.
+    if [ -f "$CONFIG_TXT" ]; then
+        for led_param in \
+            "dtparam=pwr_led_trigger=default-on" \
+            "dtparam=pwr_led_activelow=off" \
+            "dtparam=act_led_trigger=none" \
+            "dtparam=act_led_activelow=off"; do
+            if ! grep -qx "$led_param" "$CONFIG_TXT"; then
+                echo "$led_param" | sudo tee -a "$CONFIG_TXT" > /dev/null
+                NEEDS_REBOOT=1
+            fi
+        done
     fi
 
     # Bootloader: allow 5 A from the X1200 (it can't negotiate it like a USB-C
@@ -141,7 +155,9 @@ if [ "$HANDHELD" -eq 1 ]; then
     fi
 
     # Battery monitor: status for the UI and low-battery shutdown.
-    sed -e "s|{{PROJECT_DIR}}|${PROJECT_DIR}|g" "${PROJECT_DIR}/deploy/x1200-monitor.service" \
+    sed -e "s|{{PROJECT_DIR}}|${PROJECT_DIR}|g" \
+        -e "s|{{USER}}|${CURRENT_USER}|g" \
+        "${PROJECT_DIR}/deploy/x1200-monitor.service" \
         | sudo tee /etc/systemd/system/x1200-monitor.service > /dev/null
     sudo chmod 644 /etc/systemd/system/x1200-monitor.service
     sudo systemctl daemon-reload
@@ -161,6 +177,12 @@ if [ "$HANDHELD" -eq 1 ]; then
         echo "[INFO] reSpeaker speech-recognition source configured (from ${RESPEAKER_SOURCE})."
     else
         echo "[WARNING] reSpeaker not found among audio sources. Plug it in and re-run with --handheld."
+    fi
+
+    RESPEAKER_CARD="$(grep -i -E 'xvf|respeaker|seeed' /proc/asound/cards 2>/dev/null | awk '{print $1; exit}' || true)"
+    if [ -n "$RESPEAKER_CARD" ] && command -v amixer &> /dev/null; then
+        amixer -c "$RESPEAKER_CARD" sset 'PCM',1 100% >/dev/null 2>&1 || true
+        sudo alsactl store 2>/dev/null || true
     fi
 else
     echo "[6/9] Handheld case setup skipped (run with --handheld for the X1200 UPS and reSpeaker)."

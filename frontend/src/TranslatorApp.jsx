@@ -54,6 +54,7 @@ const AVAILABLE_LANGUAGES = [
     batteryLowLabel: "البطارية منخفضة — اشحنها قريبًا",
     batteryCriticalLabel: "البطارية منخفضة جدًا — سيتوقف الجهاز قريبًا",
     batteryShutdownLabel: "البطارية فارغة — جارٍ إيقاف التشغيل",
+    idlePoweroffLabel: "سيتم إيقاف التشغيل خلال {s} ث — المس للإبقاء قيد التشغيل",
     rtl: true,
   },
   {
@@ -66,6 +67,7 @@ const AVAILABLE_LANGUAGES = [
     batteryLowLabel: "BATTERY LOW — PLUG IN SOON",
     batteryCriticalLabel: "BATTERY VERY LOW — TURNING OFF SOON",
     batteryShutdownLabel: "BATTERY EMPTY — SHUTTING DOWN",
+    idlePoweroffLabel: "TURNING OFF IN {s}s — TOUCH TO KEEP IT ON",
   },
   {
     code: "es",
@@ -77,6 +79,7 @@ const AVAILABLE_LANGUAGES = [
     batteryLowLabel: "BATERÍA BAJA — CONÉCTALO PRONTO",
     batteryCriticalLabel: "BATERÍA MUY BAJA — SE APAGARÁ PRONTO",
     batteryShutdownLabel: "BATERÍA AGOTADA — APAGANDO",
+    idlePoweroffLabel: "SE APAGARÁ EN {s} s — TOCA PARA MANTENER ENCENDIDO",
   },
   {
     code: "ja",
@@ -88,6 +91,7 @@ const AVAILABLE_LANGUAGES = [
     batteryLowLabel: "電池残量が少なくなっています — 充電してください",
     batteryCriticalLabel: "電池残量がわずかです — まもなく電源が切れます",
     batteryShutdownLabel: "電池切れ — 電源を切っています",
+    idlePoweroffLabel: "{s}秒後に電源が切れます — タッチして維持",
   },
   {
     code: "zh",
@@ -99,6 +103,7 @@ const AVAILABLE_LANGUAGES = [
     batteryLowLabel: "电量低 — 请尽快充电",
     batteryCriticalLabel: "电量极低 — 即将关机",
     batteryShutdownLabel: "电量耗尽 — 正在关机",
+    idlePoweroffLabel: "{s}秒后关机 — 触摸保持开机",
   },
   {
     code: "ko",
@@ -110,6 +115,7 @@ const AVAILABLE_LANGUAGES = [
     batteryLowLabel: "배터리 부족 — 곧 충전하세요",
     batteryCriticalLabel: "배터리 매우 부족 — 곧 꺼집니다",
     batteryShutdownLabel: "배터리 방전 — 전원을 끄는 중",
+    idlePoweroffLabel: "{s}초 후 꺼집니다 — 계속 켜려면 터치하세요",
   },
   {
     code: "it",
@@ -122,6 +128,7 @@ const AVAILABLE_LANGUAGES = [
     batteryLowLabel: "BATTERIA SCARICA — COLLEGA PRESTO IL CARICATORE",
     batteryCriticalLabel: "BATTERIA QUASI ESAURITA — SI SPEGNERÀ A BREVE",
     batteryShutdownLabel: "BATTERIA ESAURITA — SPEGNIMENTO IN CORSO",
+    idlePoweroffLabel: "SPEGNIMENTO TRA {s}s — TOCCA PER RESTARE ACCESO",
   },
   {
     code: "de",
@@ -133,6 +140,7 @@ const AVAILABLE_LANGUAGES = [
     batteryLowLabel: "AKKU SCHWACH — BALD AUFLADEN",
     batteryCriticalLabel: "AKKU FAST LEER — SCHALTET SICH BALD AB",
     batteryShutdownLabel: "AKKU LEER — WIRD AUSGESCHALTET",
+    idlePoweroffLabel: "AUSSCHALTEN IN {s}s — TIPPEN ZUM ANLASSEN",
   },
   {
     code: "vi",
@@ -144,6 +152,7 @@ const AVAILABLE_LANGUAGES = [
     batteryLowLabel: "PIN YẾU — HÃY SẠC SỚM",
     batteryCriticalLabel: "PIN RẤT YẾU — SẮP TẮT MÁY",
     batteryShutdownLabel: "HẾT PIN — ĐANG TẮT MÁY",
+    idlePoweroffLabel: "TẮT MÁY SAU {s}s — CHẠM ĐỂ GIỮ BẬT",
   },
 ]
 
@@ -164,6 +173,9 @@ function TranslatorApp({
   inputLocked = false,
   sttLangs = null,
   battery = null,
+  idleCountdown = null,
+  onCancelIdlePoweroff = null,
+  onBusyChange = null,
 }) {
   // Mark languages the backend can't transcribe as listen-only. Until the
   // backend has answered (sttLangs null), trust the static list. Keyed on a
@@ -224,10 +236,15 @@ function TranslatorApp({
   // touch the screen or start speaking when its pending requests come back.
   const [canCancel, setCanCancel] = useState(false)
   const jobRef = useRef(null)
-
+  const [isProcessing, setIsProcessing] = useState(false)
+  const [isSpeaking, setIsSpeaking] = useState(false)
 
   const { isRecording, startRecording, stopRecording, analyser, micError } =
     useAudioRecorder()
+
+  useEffect(() => {
+    onBusyChange?.(isRecording || isProcessing || isSpeaking)
+  }, [isRecording, isProcessing, isSpeaking, onBusyChange])
 
   // Pre-load models for the current lane pair. Debounced so rotating through
   // the language revolver only loads where the user stops.
@@ -269,6 +286,7 @@ function TranslatorApp({
       onlineAudioPlayerRef.current.pause()
       onlineAudioPlayerRef.current = null
     }
+    setIsSpeaking(false)
   }, [])
 
   // Speak text via /api/tts. The text is split into chunks (short first chunk
@@ -287,6 +305,7 @@ function TranslatorApp({
 
       const session = { cancelled: false, urls: [] }
       ttsSessionRef.current = session
+      setIsSpeaking(true)
 
       const fetchChunk = async (chunk) => {
         if (session.cancelled) return null
@@ -459,9 +478,13 @@ function TranslatorApp({
     jobRef.current = job
     const live = () => jobRef.current === job && !job.cancelled
     const finished = () => {
-      if (jobRef.current === job) setCanCancel(false)
+      if (jobRef.current === job) {
+        setCanCancel(false)
+        setIsProcessing(false)
+      }
     }
     setCanCancel(false)
+    setIsProcessing(true)
 
     setIsDrawerOpen(true)
     setSourceLane(lane)
@@ -489,6 +512,7 @@ function TranslatorApp({
     } catch (err) {
       if (!live()) return
       console.error(err)
+      setIsProcessing(false)
       setTranscriptionData((prev) => ({
         ...prev,
         text: "(Transcription failed)",
@@ -501,6 +525,7 @@ function TranslatorApp({
     setTranscriptionData((prev) => ({ ...prev, text: transcribedText }))
 
     if (!transcribedText.trim()) {
+      setIsProcessing(false)
       setTranslationData((prev) => ({ ...prev, text: "(No speech detected)" }))
       return
     }
@@ -577,6 +602,7 @@ function TranslatorApp({
       }))
       setPendingTranslation({ text: result.translation, ttsLang: dst.ttsLang })
       setAwaitingApproval(true)
+      setIsProcessing(false)
     } catch (err) {
       if (!live()) return
       finished()
@@ -593,6 +619,7 @@ function TranslatorApp({
     job.cancelled = true
     job.controller.abort()
     stopSpeaking()
+    setIsProcessing(false)
     setCanCancel(false)
     setAwaitingApproval(false)
     setIsApproved(false)
@@ -810,6 +837,29 @@ function TranslatorApp({
           {noticeLanguages.map((l) => (
             <div key={l.code} lang={l.code} dir={l.rtl ? "rtl" : "ltr"}>
               {l.batteryShutdownLabel}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {idleCountdown !== null && batteryNotice !== "shutdown" && (
+        <div
+          className="idle-poweroff-overlay"
+          role="alertdialog"
+          onPointerDown={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            onCancelIdlePoweroff?.()
+          }}
+          onClick={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            onCancelIdlePoweroff?.()
+          }}
+        >
+          {noticeLanguages.map((l) => (
+            <div key={l.code} lang={l.code} dir={l.rtl ? "rtl" : "ltr"}>
+              {l.idlePoweroffLabel.replace("{s}", String(idleCountdown))}
             </div>
           ))}
         </div>

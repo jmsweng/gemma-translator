@@ -1350,3 +1350,36 @@ body {
   font-size: 18px;
   font-weight: 700;
 }
+
+/* Phase 4: sleep shield swallows the waking touch so it doesn't press anything. */
+.screen-sleep-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 1900;
+  background: #000;
+  touch-action: none;
+}
+
+.screen-sleep-shield.waking {
+  background: transparent;
+}
+
+/* Phase 4: idle auto power-off countdown overlay (tap anywhere to cancel). */
+.idle-poweroff-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1950;
+  background: var(--red-bright);
+  color: var(--bg-black);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 20px;
+  text-align: center;
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: none;
+}

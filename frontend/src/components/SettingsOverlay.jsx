@@ -27,6 +27,8 @@ export default function SettingsOverlay({
   setConfig,
   onTestConnection,
   battery = null,
+  backlightAvailable = false,
+  powerDefaults = null,
 }) {
   const THEME_COLORS = [
     { name: "RED", value: "#ff4444" },
@@ -120,6 +122,77 @@ export default function SettingsOverlay({
           <div className="form-group" style={{ marginBottom: "10px" }}>
             <label>Battery</label>
             <div>{batterySummary(battery)}</div>
+          </div>
+        )}
+
+        {backlightAvailable && (
+          <div className="form-group">
+            <label>Idle Screen Off</label>
+            <select
+              value={String(
+                config.idleScreenOffSeconds ??
+                  powerDefaults?.idle_screen_off_seconds ??
+                  120,
+              )}
+              onChange={(e) =>
+                handleChange("idleScreenOffSeconds", Number(e.target.value))
+              }
+            >
+              {(() => {
+                const def = powerDefaults?.idle_screen_off_seconds ?? 120
+                const presets = [30, 60, 120, 300, 0]
+                const values = presets.includes(def) ? presets : [def, ...presets]
+                const labels = {
+                  30: "30 seconds",
+                  60: "1 minute",
+                  120: "2 minutes",
+                  300: "5 minutes",
+                  0: "Off",
+                }
+                return values.map((v) => (
+                  <option key={v} value={String(v)}>
+                    {labels[v] || `${v} seconds`}
+                    {v === def ? " (default)" : ""}
+                  </option>
+                ))
+              })()}
+            </select>
+          </div>
+        )}
+
+        {hasBattery(battery) && (
+          <div className="form-group">
+            <label>Idle Auto Power-Off (Battery)</label>
+            <select
+              value={String(
+                config.idlePoweroffMinutes ??
+                  powerDefaults?.idle_poweroff_minutes ??
+                  20,
+              )}
+              onChange={(e) =>
+                handleChange("idlePoweroffMinutes", Number(e.target.value))
+              }
+            >
+              {(() => {
+                const def = powerDefaults?.idle_poweroff_minutes ?? 20
+                const presets = [5, 10, 20, 30, 60, 0]
+                const values = presets.includes(def) ? presets : [def, ...presets]
+                const labels = {
+                  5: "5 minutes",
+                  10: "10 minutes",
+                  20: "20 minutes",
+                  30: "30 minutes",
+                  60: "60 minutes",
+                  0: "Off",
+                }
+                return values.map((v) => (
+                  <option key={v} value={String(v)}>
+                    {labels[v] || `${v} minutes`}
+                    {v === def ? " (default)" : ""}
+                  </option>
+                ))
+              })()}
+            </select>
           </div>
         )}
 

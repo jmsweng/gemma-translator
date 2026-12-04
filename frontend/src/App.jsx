@@ -20,6 +20,7 @@ import SettingsOverlay from "./components/SettingsOverlay"
 import WarmupOverlay from "./components/WarmupOverlay"
 import { useWarmup } from "./hooks/useWarmup"
 import { useBattery, hasBattery } from "./hooks/useBattery"
+import { useIdlePower } from "./hooks/useIdlePower"
 import BatteryIndicator from "./components/BatteryIndicator"
 import { testConnectionAPI } from "./utils/api"
 
@@ -39,6 +40,14 @@ function App() {
     visualizerBars: 16,
     systemPrompt: "Translator mode",
     themeColor: localStorage.getItem("themeColor") || "#ffa500",
+    idleScreenOffSeconds: (() => {
+      const v = localStorage.getItem("idleScreenOffSeconds")
+      return v !== null && v !== "" ? Number(v) : null
+    })(),
+    idlePoweroffMinutes: (() => {
+      const v = localStorage.getItem("idlePoweroffMinutes")
+      return v !== null && v !== "" ? Number(v) : null
+    })(),
   })
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
@@ -54,6 +63,13 @@ function App() {
   const [simpleMode, setSimpleMode] = useState(false)
   // Battery status (handheld case only; { available: false } elsewhere).
   const battery = useBattery()
+  const [translatorBusy, setTranslatorBusy] = useState(false)
+  const idlePower = useIdlePower({
+    battery,
+    busy: bootLocked || translatorBusy,
+    idleScreenOffSeconds: config.idleScreenOffSeconds,
+    idlePoweroffMinutes: config.idlePoweroffMinutes,
+  })
 
   const testConnection = async () => {
     try {
@@ -85,6 +101,18 @@ function App() {
       localStorage.setItem("themeColor", config.themeColor)
     }
   }, [config.themeColor])
+
+  useEffect(() => {
+    if (config.idleScreenOffSeconds !== null && config.idleScreenOffSeconds !== undefined) {
+      localStorage.setItem("idleScreenOffSeconds", String(config.idleScreenOffSeconds))
+    }
+  }, [config.idleScreenOffSeconds])
+
+  useEffect(() => {
+    if (config.idlePoweroffMinutes !== null && config.idlePoweroffMinutes !== undefined) {
+      localStorage.setItem("idlePoweroffMinutes", String(config.idlePoweroffMinutes))
+    }
+  }, [config.idlePoweroffMinutes])
 
   return (
     <div className={`app-container ${hasBattery(battery) ? "has-battery" : ""}`}>
@@ -132,9 +160,12 @@ function App() {
         <TranslatorApp
           config={config}
           simpleMode={simpleMode}
-          inputLocked={bootLocked}
+          inputLocked={bootLocked || idlePower.shieldActive || idlePower.stage === "countdown"}
           sttLangs={warmup.status?.stt_langs ?? null}
           battery={battery}
+          idleCountdown={idlePower.stage === "countdown" ? idlePower.countdownSeconds : null}
+          onCancelIdlePoweroff={idlePower.wake}
+          onBusyChange={setTranslatorBusy}
         />
       </div>
 
@@ -145,9 +176,43 @@ function App() {
         setConfig={setConfig}
         onTestConnection={testConnection}
         battery={battery}
+        backlightAvailable={idlePower.available}
+        powerDefaults={idlePower.defaults}
       />
 
       <WarmupOverlay {...warmup} />
+
+      {idlePower.shieldActive && (
+        <div
+          className={`screen-sleep-shield ${idlePower.waking ? "waking" : ""}`}
+          aria-hidden="true"
+          onPointerDown={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            idlePower.wake()
+          }}
+          onPointerUp={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+          }}
+          onClick={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+          }}
+          onTouchStart={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+          }}
+          onTouchEnd={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+          }}
+          onMouseDown={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+          }}
+        />
+      )}
     </div>
   )
 }
