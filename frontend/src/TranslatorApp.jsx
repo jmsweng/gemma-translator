@@ -330,64 +330,91 @@ function TranslatorApp({
     }
   }, [micError])
 
-  // Current TTS playback session. Each playTTS call gets a fresh one so a
-  // stopped or superseded session's pending fetches can't start playing.
+  // Current TTS playback session and optional simple-mode prefetch session.
   const ttsSessionRef = useRef(null)
+  const prefetchedTtsRef = useRef(null)
+
+  const cancelTTSSession = useCallback((session) => {
+    if (!session) return
+    session.cancelled = true
+    session.controller?.abort()
+    session.urls.forEach((u) => URL.revokeObjectURL(u))
+  }, [])
 
   const stopSpeaking = useCallback(() => {
-    const session = ttsSessionRef.current
-    if (session) {
-      session.cancelled = true
-      session.urls.forEach((u) => URL.revokeObjectURL(u))
-      ttsSessionRef.current = null
-    }
+    cancelTTSSession(ttsSessionRef.current)
+    ttsSessionRef.current = null
+    cancelTTSSession(prefetchedTtsRef.current)
+    prefetchedTtsRef.current = null
     if (onlineAudioPlayerRef.current) {
       onlineAudioPlayerRef.current.pause()
       onlineAudioPlayerRef.current = null
     }
     setIsSpeaking(false)
+  }, [cancelTTSSession])
+
+  useEffect(() => () => stopSpeaking(), [stopSpeaking])
+
+  // Synthesize TTS chunks sequentially in the background so playback can
+  // start immediately (used directly by playTTS, and prefetched in simple
+  // mode while waiting for the speaker to confirm).
+  const prefetchTTS = useCallback((text, targetLang) => {
+    if (!text) return null
+    const chunks = splitTextIntoSpeechChunks(text)
+    if (chunks.length === 0) return null
+
+    const session = {
+      cancelled: false,
+      failed: false,
+      urls: [],
+      controller: new AbortController(),
+      chunks,
+      audio: [],
+    }
+
+    const fetchChunk = async (chunk) => {
+      if (session.cancelled) return null
+      const ttsUrl = `/api/tts?text=${encodeURIComponent(chunk)}&lang=${encodeURIComponent(targetLang)}`
+      const res = await fetch(ttsUrl, { signal: session.controller.signal })
+      if (!res.ok) throw new Error(`TTS ${res.status}`)
+      const url = URL.createObjectURL(await res.blob())
+      if (session.cancelled) {
+        URL.revokeObjectURL(url)
+        return null
+      }
+      session.urls.push(url)
+      return url
+    }
+
+    let chain = Promise.resolve()
+    for (const chunk of chunks) {
+      chain = chain.then(() => fetchChunk(chunk))
+      // Prevent unhandled rejection warnings if a prefetched session fails
+      // before playback is requested; playTTS still observes the rejection.
+      chain.catch(() => {
+        if (!session.cancelled) session.failed = true
+      })
+      session.audio.push(chain)
+    }
+
+    return session
   }, [])
 
-  // Speak text via /api/tts. The text is split into chunks (short first chunk
-  // so speech starts fast), and the chunks are synthesized one after another
-  // starting immediately, so chunk N+1 is being generated while chunk N plays
-  // and there is no gap between them. Requests are made strictly in order:
-  // the backend synthesizes one at a time but in no particular order, so
-  // firing them all at once could make the first chunk wait behind later ones.
+  // Speak text via /api/tts. Reuses a prefetched session if one is ready or
+  // still in flight; otherwise starts a fresh one.
   const playTTS = useCallback(
-    (text, targetLang, onEnd = () => {}) => {
+    (text, targetLang, onEnd = () => {}, existingSession = null) => {
       if (!text) return onEnd()
       stopSpeaking()
 
-      const chunks = splitTextIntoSpeechChunks(text)
-      if (chunks.length === 0) return onEnd()
+      const session =
+        existingSession && !existingSession.cancelled && !existingSession.failed
+          ? existingSession
+          : prefetchTTS(text, targetLang)
+      if (!session) return onEnd()
 
-      const session = { cancelled: false, urls: [] }
       ttsSessionRef.current = session
       setIsSpeaking(true)
-
-      const fetchChunk = async (chunk) => {
-        if (session.cancelled) return null
-        const ttsUrl = `/api/tts?text=${encodeURIComponent(chunk)}&lang=${encodeURIComponent(targetLang)}`
-        const res = await fetch(ttsUrl)
-        if (!res.ok) throw new Error(`TTS ${res.status}`)
-        const url = URL.createObjectURL(await res.blob())
-        if (session.cancelled) {
-          URL.revokeObjectURL(url)
-          return null
-        }
-        session.urls.push(url)
-        return url
-      }
-
-      // audio[i] resolves to a playable URL for chunk i; each fetch starts
-      // when the previous one finishes.
-      const audio = []
-      let chain = Promise.resolve()
-      for (const chunk of chunks) {
-        chain = chain.then(() => fetchChunk(chunk))
-        audio.push(chain)
-      }
 
       const fail = (e) => {
         if (session.cancelled) return
@@ -401,12 +428,12 @@ function TranslatorApp({
       // superseded (whoever stopped it handles that).
       const playChunk = (i) => {
         if (session.cancelled) return
-        if (i >= chunks.length) {
+        if (i >= session.chunks.length) {
           stopSpeaking()
           onEnd()
           return
         }
-        audio[i]
+        session.audio[i]
           .then((url) => {
             if (!url || session.cancelled) return
             const player = new Audio(url)
@@ -421,7 +448,7 @@ function TranslatorApp({
 
       playChunk(0)
     },
-    [stopSpeaking],
+    [stopSpeaking, prefetchTTS],
   )
 
   // Rotate a lane's language, skipping the slot held by the other lane
@@ -533,6 +560,8 @@ function TranslatorApp({
   const processTranslation = async (lane, base64Data) => {
     // A new recording replaces whatever was still in flight.
     jobRef.current?.controller.abort()
+    cancelTTSSession(prefetchedTtsRef.current)
+    prefetchedTtsRef.current = null
     const { src, dst } = laneLanguages(lane)
     const job = { controller: new AbortController(), cancelled: false, src }
     jobRef.current = job
@@ -666,6 +695,10 @@ function TranslatorApp({
       setPendingTranslation({ text: result.translation, ttsLang: dst.ttsLang })
       setAwaitingApproval(true)
       setProcessingStage(null)
+      if (config.enableTts) {
+        cancelTTSSession(prefetchedTtsRef.current)
+        prefetchedTtsRef.current = prefetchTTS(result.translation, dst.ttsLang)
+      }
     } catch (err) {
       if (!live()) return
       setProcessingStage(null)
@@ -709,9 +742,12 @@ function TranslatorApp({
     const finished = () => {
       if (jobRef.current === job) setCanCancel(false)
     }
+    const prefetched = prefetchedTtsRef.current
+    prefetchedTtsRef.current = null
     if (config.enableTts) {
-      playTTS(pendingTranslation.text, pendingTranslation.ttsLang, finished)
+      playTTS(pendingTranslation.text, pendingTranslation.ttsLang, finished, prefetched)
     } else {
+      cancelTTSSession(prefetched)
       finished()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
