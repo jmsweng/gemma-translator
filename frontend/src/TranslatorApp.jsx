@@ -56,6 +56,10 @@ const AVAILABLE_LANGUAGES = [
     batteryShutdownLabel: "البطارية فارغة — جارٍ إيقاف التشغيل",
     idlePoweroffLabel: "سيتم إيقاف التشغيل خلال {s} ث — المس للإبقاء قيد التشغيل",
     translatingLabel: "جارٍ الترجمة...",
+    transcribingLabel: "جارٍ الاستماع...",
+    checkingLabel: "جارٍ المراجعة...",
+    confirmToSendLabel: "— أكّد للإرسال —",
+    cancelledLabel: "— تم الإلغاء —",
     rtl: true,
   },
   {
@@ -70,6 +74,10 @@ const AVAILABLE_LANGUAGES = [
     batteryShutdownLabel: "BATTERY EMPTY — SHUTTING DOWN",
     idlePoweroffLabel: "TURNING OFF IN {s}s — TOUCH TO KEEP IT ON",
     translatingLabel: "TRANSLATING...",
+    transcribingLabel: "TRANSCRIBING...",
+    checkingLabel: "CHECKING...",
+    confirmToSendLabel: "— confirm to send —",
+    cancelledLabel: "— cancelled —",
   },
   {
     code: "es",
@@ -83,6 +91,10 @@ const AVAILABLE_LANGUAGES = [
     batteryShutdownLabel: "BATERÍA AGOTADA — APAGANDO",
     idlePoweroffLabel: "SE APAGARÁ EN {s} s — TOCA PARA MANTENER ENCENDIDO",
     translatingLabel: "TRADUCIENDO...",
+    transcribingLabel: "ESCUCHANDO...",
+    checkingLabel: "VERIFICANDO...",
+    confirmToSendLabel: "— confirmar para enviar —",
+    cancelledLabel: "— cancelado —",
   },
   {
     code: "ja",
@@ -96,6 +108,10 @@ const AVAILABLE_LANGUAGES = [
     batteryShutdownLabel: "電池切れ — 電源を切っています",
     idlePoweroffLabel: "{s}秒後に電源が切れます — タッチして維持",
     translatingLabel: "翻訳中...",
+    transcribingLabel: "聞き取り中...",
+    checkingLabel: "確認中...",
+    confirmToSendLabel: "— 送信を確認 —",
+    cancelledLabel: "— キャンセル —",
   },
   {
     code: "zh",
@@ -109,6 +125,10 @@ const AVAILABLE_LANGUAGES = [
     batteryShutdownLabel: "电量耗尽 — 正在关机",
     idlePoweroffLabel: "{s}秒后关机 — 触摸保持开机",
     translatingLabel: "正在翻译...",
+    transcribingLabel: "正在识别...",
+    checkingLabel: "正在核对...",
+    confirmToSendLabel: "— 确认发送 —",
+    cancelledLabel: "— 已取消 —",
   },
   {
     code: "ko",
@@ -122,6 +142,10 @@ const AVAILABLE_LANGUAGES = [
     batteryShutdownLabel: "배터리 방전 — 전원을 끄는 중",
     idlePoweroffLabel: "{s}초 후 꺼집니다 — 계속 켜려면 터치하세요",
     translatingLabel: "번역 중...",
+    transcribingLabel: "인식 중...",
+    checkingLabel: "확인 중...",
+    confirmToSendLabel: "— 보내려면 확인 —",
+    cancelledLabel: "— 취소됨 —",
   },
   {
     code: "it",
@@ -136,6 +160,10 @@ const AVAILABLE_LANGUAGES = [
     batteryShutdownLabel: "BATTERIA ESAURITA — SPEGNIMENTO IN CORSO",
     idlePoweroffLabel: "SPEGNIMENTO TRA {s}s — TOCCA PER RESTARE ACCESO",
     translatingLabel: "TRADUZIONE...",
+    transcribingLabel: "TRASCRIZIONE...",
+    checkingLabel: "CONTROLLO...",
+    confirmToSendLabel: "— conferma per inviare —",
+    cancelledLabel: "— annullato —",
   },
   {
     code: "de",
@@ -149,6 +177,10 @@ const AVAILABLE_LANGUAGES = [
     batteryShutdownLabel: "AKKU LEER — WIRD AUSGESCHALTET",
     idlePoweroffLabel: "AUSSCHALTEN IN {s}s — TIPPEN ZUM ANLASSEN",
     translatingLabel: "WIRD ÜBERSETZT...",
+    transcribingLabel: "ERKENNE SPRACHE...",
+    checkingLabel: "WIRD GEPRÜFT...",
+    confirmToSendLabel: "— zum Senden bestätigen —",
+    cancelledLabel: "— abgebrochen —",
   },
   {
     code: "vi",
@@ -162,6 +194,10 @@ const AVAILABLE_LANGUAGES = [
     batteryShutdownLabel: "HẾT PIN — ĐANG TẮT MÁY",
     idlePoweroffLabel: "TẮT MÁY SAU {s}s — CHẠM ĐỂ GIỮ BẬT",
     translatingLabel: "ĐANG DỊCH...",
+    transcribingLabel: "ĐANG NGHE...",
+    checkingLabel: "ĐANG KIỂM TRA...",
+    confirmToSendLabel: "— xác nhận để gửi —",
+    cancelledLabel: "— đã hủy —",
   },
 ]
 
@@ -497,7 +533,8 @@ function TranslatorApp({
   const processTranslation = async (lane, base64Data) => {
     // A new recording replaces whatever was still in flight.
     jobRef.current?.controller.abort()
-    const job = { controller: new AbortController(), cancelled: false }
+    const { src, dst } = laneLanguages(lane)
+    const job = { controller: new AbortController(), cancelled: false, src }
     jobRef.current = job
     const live = () => jobRef.current === job && !job.cancelled
     const finished = () => {
@@ -511,15 +548,13 @@ function TranslatorApp({
     setIsDrawerOpen(true)
     setSourceLane(lane)
 
-    const { src, dst } = laneLanguages(lane)
-
     setTranscriptionData({
       source: `${src.name} (Source)`,
-      text: "Analyzing voice input...",
+      text: src.transcribingLabel,
     })
     setTranslationData({
       target: `${dst.name} (Translation)`,
-      text: "Translating...",
+      text: dst.translatingLabel,
     })
     setMetaText("")
     setPendingTranslation(null)
@@ -529,7 +564,7 @@ function TranslatorApp({
     // 1. Transcription
     let transcribedText
     try {
-      setTranscriptionData((prev) => ({ ...prev, text: "Listening..." }))
+      setTranscriptionData((prev) => ({ ...prev, text: src.transcribingLabel }))
       transcribedText = await transcribeAudio(base64Data, src.code)
     } catch (err) {
       if (!live()) return
@@ -590,7 +625,7 @@ function TranslatorApp({
       setProcessingStage("checking")
       setTranslationData((prev) => ({
         ...prev,
-        text: "— checking translation —",
+        text: src.checkingLabel,
       }))
 
       let backText = ""
@@ -626,7 +661,7 @@ function TranslatorApp({
       })
       setTranslationData((prev) => ({
         ...prev,
-        text: "— confirm to send —",
+        text: src.confirmToSendLabel,
       }))
       setPendingTranslation({ text: result.translation, ttsLang: dst.ttsLang })
       setAwaitingApproval(true)
@@ -653,7 +688,10 @@ function TranslatorApp({
     setAwaitingApproval(false)
     setIsApproved(false)
     setPendingTranslation(null)
-    setTranslationData((prev) => ({ ...prev, text: "— cancelled —" }))
+    setTranslationData((prev) => ({
+      ...prev,
+      text: job.src?.cancelledLabel || "— cancelled —",
+    }))
     setMetaText("")
     playBlip("speaker")
   }, [stopSpeaking])
@@ -807,6 +845,10 @@ function TranslatorApp({
   }, [battery])
 
   const noticeLanguages = [AVAILABLE_LANGUAGES[lang1Index], AVAILABLE_LANGUAGES[lang2Index]]
+  const activeSourceLang =
+    sourceLane === 1 ? AVAILABLE_LANGUAGES[lang1Index] : AVAILABLE_LANGUAGES[lang2Index]
+  const activeTargetLang =
+    sourceLane === 1 ? AVAILABLE_LANGUAGES[lang2Index] : AVAILABLE_LANGUAGES[lang1Index]
 
   return (
     <div className="translator-envelope">
@@ -825,6 +867,8 @@ function TranslatorApp({
         canCancel={canCancel}
         onCancel={handleCancel}
         processingStage={processingStage}
+        sourceLang={activeSourceLang}
+        targetLang={activeTargetLang}
       />
 
       {/* Simple-language mode banner: one line per lane, each in that lane's
@@ -937,11 +981,8 @@ function TranslatorApp({
           analyser={analyser}
           barsCount={parseInt(config.visualizerBars, 10)}
           processingStage={processingStage}
-          targetLang={
-            sourceLane === 1
-              ? AVAILABLE_LANGUAGES[lang2Index]
-              : AVAILABLE_LANGUAGES[lang1Index]
-          }
+          sourceLang={activeSourceLang}
+          targetLang={activeTargetLang}
         />
       </main>
 

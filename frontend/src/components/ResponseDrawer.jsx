@@ -46,6 +46,8 @@ export default function ResponseDrawer({
   canCancel = false,
   onCancel = () => {},
   processingStage = null,
+  sourceLang = null,
+  targetLang = null,
 }) {
   // Determine if we have any data to show (or if the drawer was explicitly activated)
   const hasData = isActive || transcriptionSource !== ""
@@ -70,6 +72,8 @@ export default function ResponseDrawer({
   const sourceWorking = processingStage === "transcribing"
   const targetWorking =
     processingStage === "translating" || processingStage === "checking"
+  const targetBubbleLang =
+    processingStage === "checking" || awaitingApproval ? sourceLang : targetLang
 
   return (
     <div
@@ -95,7 +99,11 @@ export default function ResponseDrawer({
                 <div className="bubble-label">
                   {transcriptionSource || "LANG 1"}
                 </div>
-                <div className="bubble-text">
+                <div
+                  className="bubble-text"
+                  lang={sourceLang?.code}
+                  dir={sourceLang?.rtl ? "rtl" : "ltr"}
+                >
                   {transcriptionText || "— listening —"}
                 </div>
                 {sourceWorking && (
@@ -162,7 +170,11 @@ export default function ResponseDrawer({
                 <div className="bubble-label">
                   {translationTarget || "LANG 2"}
                 </div>
-                <div className="bubble-text">
+                <div
+                  className="bubble-text"
+                  lang={targetBubbleLang?.code}
+                  dir={targetBubbleLang?.rtl ? "rtl" : "ltr"}
+                >
                   {translationText || "— waiting —"}
                 </div>
                 {targetWorking && (

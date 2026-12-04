@@ -31,6 +31,7 @@ export default function Visualizer({
   analyser,
   barsCount,
   processingStage = null,
+  sourceLang = null,
   targetLang = null,
 }) {
   const canvas1Ref = useRef(null)
@@ -149,20 +150,28 @@ export default function Visualizer({
           style={{ display: "block", width: "100%" }}
         ></canvas>
       </div>
-      {!isRecording && processingStage && (
-        <div className="visualizer-working" role="status" aria-live="polite">
-          <div className="visualizer-sweep" aria-hidden="true" />
-          <span
-            className="visualizer-status-pill"
-            lang={processingStage === "translating" && targetLang ? targetLang.code : undefined}
-            dir={processingStage === "translating" && targetLang?.rtl ? "rtl" : undefined}
-          >
-            {processingStage === "translating" && targetLang?.translatingLabel
-              ? targetLang.translatingLabel
-              : STAGE_LABELS[processingStage] || "WORKING..."}
-          </span>
-        </div>
-      )}
+      {!isRecording && processingStage && (() => {
+        const pillLang =
+          processingStage === "translating" ? targetLang : sourceLang
+        const pillText =
+          processingStage === "translating"
+            ? targetLang?.translatingLabel
+            : processingStage === "checking"
+              ? sourceLang?.checkingLabel
+              : sourceLang?.transcribingLabel
+        return (
+          <div className="visualizer-working" role="status" aria-live="polite">
+            <div className="visualizer-sweep" aria-hidden="true" />
+            <span
+              className="visualizer-status-pill"
+              lang={pillLang?.code}
+              dir={pillLang?.rtl ? "rtl" : "ltr"}
+            >
+              {pillText || STAGE_LABELS[processingStage] || "WORKING..."}
+            </span>
+          </div>
+        )
+      })()}
     </section>
   )
 }
