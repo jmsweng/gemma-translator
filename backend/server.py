@@ -431,6 +431,7 @@ WARMUP_TIMINGS_PATH = os.path.join(BASE_DIR, ".warmup_timings.json")
 
 # First-boot guesses for a Pi 5 (seconds); replaced by measured values.
 DEFAULT_ETAS = {"llm": 45.0, "stt": 12.0, "tts": 14.0}
+MAX_SANE_WARMUP_S = 600.0
 LANG_NAMES = {"ar": "Arabic", "en": "English", "es": "Spanish",
               "ja": "Japanese", "zh": "Chinese", "ko": "Korean",
               "it": "Italian", "de": "German", "vi": "Vietnamese"}
@@ -450,12 +451,20 @@ def _load_timings():
     try:
         with open(WARMUP_TIMINGS_PATH) as f:
             d = json.load(f)
-        return d if isinstance(d, dict) else {}
+        if not isinstance(d, dict):
+            return {}
+        return {
+            k: float(v)
+            for k, v in d.items()
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= MAX_SANE_WARMUP_S
+        }
     except Exception:
         return {}
 
 
 def _save_timing(key, seconds):
+    if seconds <= 0 or seconds > MAX_SANE_WARMUP_S:
+        return
     with _timings_lock:
         t = _load_timings()
         old = t.get(key)
@@ -497,7 +506,7 @@ def _start_job_locked(phase, steps, langs):
     global _warm_queued
     _warm["job"] += 1
     _warm.update(phase=phase, busy=True, steps=steps, langs=list(langs),
-                 started_at=time.time(), error=None)
+                 started_at=time.monotonic(), error=None)
     _warm_queued = (_warm["job"], steps, list(langs))
     _warm_cv.notify_all()
 
@@ -534,9 +543,9 @@ def _warm_llm():
             {"role": "user", "content": "Hello"},
         ],
     }).encode("utf-8")
-    deadline = time.time() + WARMUP_LLM_WAIT
+    deadline = time.monotonic() + WARMUP_LLM_WAIT
     last_err = None
-    while time.time() < deadline:
+    while time.monotonic() < deadline:
         try:
             req = urllib.request.Request(WARMUP_LLM_URL, data=payload, method="POST",
                                          headers={"Content-Type": "application/json"})
@@ -556,9 +565,9 @@ def _warm_llm():
 
 def _run_step(job, st):
     kind, lang = st["kind"], st["lang"]
-    _set_step(job, st["id"], status="running", started_at=time.time())
+    _set_step(job, st["id"], status="running", started_at=time.monotonic())
     print(f"[Warmup] Loading {st['label']}...", flush=True)
-    t0 = time.time()
+    t0 = time.monotonic()
     try:
         if kind == "llm":
             cold = True
@@ -574,7 +583,7 @@ def _run_step(job, st):
             cold = lang not in _tts_resident
             with _tts_lock:
                 get_tts_engine(lang).synthesize("OK")
-        secs = time.time() - t0
+        secs = time.monotonic() - t0
         if cold:
             _save_timing(st["id"], secs)
         _set_step(job, st["id"], status="done", seconds=round(secs, 2))
@@ -616,9 +625,9 @@ def _warm_worker():
                 _warm_cv.wait()
             job, steps, langs = _warm_queued
             _warm_queued = None
-        t0 = time.time()
+        t0 = time.monotonic()
         _run_job(job, steps, langs)
-        print(f"[Warmup] Job {job} done in {time.time() - t0:.1f}s", flush=True)
+        print(f"[Warmup] Job {job} done in {time.monotonic() - t0:.1f}s", flush=True)
         with _warm_cv:
             _finish_job_locked()
 
@@ -775,7 +784,7 @@ def start_model_downloads():
 
 
 def _status_locked():
-    now = time.time()
+    now = time.monotonic()
     steps = _warm["steps"]
     # Expected seconds left per track; the tracks run in parallel, so the job
     # finishes when the slowest track does.
