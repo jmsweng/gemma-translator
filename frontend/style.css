@@ -1250,3 +1250,103 @@ body {
   text-align: left;
   unicode-bidi: plaintext;
 }
+
+/* ---- Battery (handheld case with the X1200 UPS) ---- */
+
+/* Icon + percentage in the top-right corner, left of the simple-mode button.
+   Same one-colour style as the corner buttons. */
+.battery-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 4px;
+  border-radius: 3px;
+  color: var(--red-bright);
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.battery-indicator .battery-bolt {
+  fill: var(--bg-black);
+  stroke: var(--red-bright);
+}
+
+/* Low (20 % and below): the theme's inversion, like an active button. */
+.battery-indicator.battery-low,
+.battery-indicator.battery-critical {
+  background: var(--red-bright);
+  color: var(--bg-black);
+}
+
+/* Critical (10 % and below): inverted and blinking. */
+.battery-indicator.battery-critical {
+  animation: battery-blink 1s steps(1, end) infinite;
+}
+
+@keyframes battery-blink {
+  50% {
+    background: transparent;
+    color: var(--red-bright);
+  }
+}
+
+/* The corner holds one more item when there's a battery, so the banners
+   along the top stop further from the right edge. */
+.app-container.has-battery .simple-mode-banner {
+  right: 190px;
+}
+
+/* Low-battery notice: same look and place as the simple-mode banner, one
+   line per lane in that lane's language; drops below it when both show. */
+.battery-banner {
+  position: absolute;
+  top: 3px;
+  left: 6px;
+  right: 136px;
+  z-index: 610;
+  background: var(--red-bright);
+  color: var(--bg-black);
+  border-radius: 2px;
+  padding: 2px 8px;
+  display: flex;
+  flex-direction: column;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 12px;
+}
+
+.app-container.has-battery .battery-banner {
+  right: 190px;
+}
+
+.battery-banner.below-simple {
+  top: 34px;
+}
+
+.battery-banner span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  unicode-bidi: plaintext;
+}
+
+/* Full-screen notice while the monitor shuts the Pi down. */
+.battery-shutdown-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background: var(--red-bright);
+  color: var(--bg-black);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 20px;
+  text-align: center;
+  font-size: 18px;
+  font-weight: 700;
+}

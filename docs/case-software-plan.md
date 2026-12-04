@@ -9,11 +9,19 @@ The compact handheld case (v2) adds new hardware to the kiosk:
 
 This plan lists the software changes the case needs, in the order they should be done. Phase 1 must be finished before the device runs on battery unattended, because without it the cells can run flat mid-write and corrupt the SD card.
 
+**Status:** phases 1–3 are implemented. Set them up with `./deploy-pi.sh --handheld`, which is off by default because `PSU_MAX_CURRENT=5000` is only safe with a supply that can really deliver 5 A. Settings (volume, battery thresholds, power-pin polarity) live in `.env.handheld` in the project folder, copied from `deploy/handheld.env`. Phase 4 is not started.
+
+**Still to check on the real hardware:**
+- the power-pin polarity (`X1200_PLD_ACTIVE_HIGH`)
+- the gauge readings against a multimeter
+- the volume numbers, by ear
+- the rest of the testing checklist below
+
 ## Phase 1: X1200 setup and safe shutdown
 
 ### One-time Pi configuration
 
-Add these to `deploy-pi.sh` so a fresh install gets them:
+`deploy-pi.sh --handheld` does all of these:
 
 1. **Enable I2C.** Run `sudo raspi-config nonint do_i2c 0`. The X1200's battery gauge is on I2C bus 1 at address `0x36`. `sudo i2cdetect -y 1` should list `36`. If it doesn't, the X1200's spring pins aren't making contact with the Pi.
 2. **Bootloader settings.** In `sudo rpi-eeprom-config -e`:
@@ -22,13 +30,13 @@ Add these to `deploy-pi.sh` so a fresh install gets them:
 
    The script should only change these if they're missing, and say that a reboot is needed.
 3. **USB current.** Add `usb_max_current_enable=1` to `/boot/firmware/config.txt`. The reSpeaker, including its speaker amplifier, is powered from a USB port.
-4. **Packages.** Install `python3-smbus2` (or add `smbus2` to `backend/requirements.in` and re-run pip-compile with hashes) and `i2c-tools`.
+4. **Packages.** It installs `python3-smbus2` and `i2c-tools` from apt. The monitor runs on the system Python, so the hashed `requirements.txt` doesn't change.
 
 ### Battery monitor service
 
 Add a small service that is the only thing reading the X1200. Then the web server, the UI and the shutdown logic all use one set of readings and never compete for the I2C bus.
 
-- **`tools/x1200_monitor.py`**, run by **`deploy/x1200-monitor.service`** as root, because it needs to call `shutdown`.
+- **`tools/x1200_monitor.py`**, run by **`deploy/x1200-monitor.service`** as root, because it needs to call `shutdown`. It runs on the system Python with `smbus2`, and reads the power pin with Raspberry Pi OS's `pinctrl` tool, so it needs no GPIO library.
 - **Every 30 s it reads:**
   - Cell voltage and state of charge from the gauge at `0x36`. The gauge is a Maxim chip in the MAX17040 family: VCELL is register `0x02` and SOC is register `0x04`, which is what Geekworm's `bat.py` reads. Check this against Geekworm's script on the real board.
   - Whether external power is present. Community scripts use GPIO 6 as the X1200's power-loss signal. Check the pin and its polarity on the real board before relying on it.
@@ -41,6 +49,8 @@ Add a small service that is the only thing reading the X1200. Then the web serve
 
   `minutes_left` is only an estimate, from how fast the percentage has dropped over the last ~10 minutes. Leave it as `null` until there's enough history, and when on external power.
 - **Low-battery shutdown.** Shut down when not on external power and two readings in a row are at or below **3.20 V or 3 %**, whichever comes first. 3.20 V is Geekworm's default. Before shutting down, write `"shutting_down": true` to the status file and wait 15 s, so the UI can show a message.
+- **Safety floor.** At or below **3.05 V** it shuts down even if external power seems to be connected. That protects the cells if the power-pin polarity setting is wrong.
+- **Testing.** `sudo python3 tools/x1200_monitor.py --once` prints one reading. `--dry-run` with a high `X1200_SHUTDOWN_V` exercises the shutdown path on a charged battery without powering off.
 - **If the gauge doesn't answer** (no X1200, development machine), write `{"available": false}` and keep running, so the UI simply hides the battery indicator.
 
 ### Power button
@@ -53,17 +63,19 @@ Nothing to install. The X1200 button (and the case button) behaves like the Pi 5
 
 Recording and playback both happen in Chromium (`getUserMedia` and `new Audio()`), through PipeWire's default devices. So most of this phase is PipeWire configuration, plus two small code changes.
 
-1. **Make the reSpeaker the default input and output.** Add a WirePlumber rule under `deploy/` (installed by `deploy-pi.sh` to `~/.config/wireplumber/`) that gives the XVF3800 the highest priority, so it stays the default across reboots and replugging.
+1. **Make the reSpeaker the default input and output.** `start.sh` does this on every start with `pactl set-default-sink` and `set-default-source`, whenever a reSpeaker is present. That works the same on every WirePlumber version, and does nothing on a setup without one.
 
    This also matters for echo cancellation. The reSpeaker can only remove its own speaker sound from the mics if playback goes out through the reSpeaker.
-2. **Use the speech-recognition channel.** The default USB firmware sends two processed channels: channel 0 is tuned for calls ("conference") and channel 1 for speech recognition ("ASR"). Chromium would mix the two. Add a PipeWire virtual source that passes only channel 1 as mono, and make it the default input.
+2. **Use the speech-recognition channel.** The default USB firmware sends two processed channels: channel 0 is tuned for calls ("conference") and channel 1 for speech recognition ("ASR"). Chromium would mix the two.
+   - `deploy/pipewire/91-respeaker-asr.conf` adds a mono virtual source, `respeaker_asr`, that passes only channel 1.
+   - `deploy-pi.sh --handheld` installs it with the reSpeaker's source name filled in. The reSpeaker must be plugged in during deploy.
 3. **Stop Chromium processing the audio again.** `frontend/src/hooks/useAudioRecorder.js` calls `getUserMedia({ audio: true })`, which turns on Chromium's own echo cancellation, noise suppression and automatic gain control. The reSpeaker already does all three, and doing them twice usually makes recognition worse. Request:
 
    ```js
    getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
    ```
 
-   Fall back to `{ audio: true }` if that request fails, so other microphones still work.
+   This applies only when the default microphone's name matches reSpeaker/XVF3800/Seeed, so other microphones keep Chromium's processing. If the request fails, it falls back to `{ audio: true }`.
 4. **Cap the volume.**
    - `start.sh` sets the system volume to `1.0` on every start. Change it to a configurable default, e.g. `VOLUME_DEFAULT=0.6`.
    - Use `wpctl set-volume -l <max>` so the volume can't go above a `VOLUME_MAX`, e.g. `0.75`.
@@ -88,8 +100,11 @@ Recording and playback both happen in Chromium (`getUserMedia` and `new Audio()`
   - The fill level follows the percentage.
   - It shows a lightning bolt when `on_ac` is true.
   - It's hidden entirely when `available` is false, so the app looks the same on a desk setup without the UPS.
-  - Its colour changes from normal, to amber at 20 % or below, to red at 10 % or below.
-- **Low-battery notice:** when the level first drops to 15 %, show the existing drawer once with "Battery low — plug in soon". At 5 %, show it again with "Battery very low — the translator will turn off soon". The text is in both lanes' languages, like the other system messages.
+  - The UI is one colour on the theme background, so low levels use the theme's inversion instead of amber and red: inverted at 20 % or below, inverted and blinking at 10 % or below.
+- **Low-battery notice:** a banner like the simple-mode one, in both lanes' languages.
+  - When the level first drops to 15 %, it shows "Battery low — plug in soon" for 20 s, or until tapped.
+  - At 5 % and below it shows "Battery very low — turning off soon" until the charger is connected.
+  - The translations of these messages should be checked by native speakers.
 - **Shutdown notice:** when `shutting_down` is true, show a full-screen "Battery empty — shutting down" overlay, so the screen doesn't just go dark.
 - **Settings overlay:** add a battery row with percentage, voltage, charging state and the estimated time left (`minutes_left`), for checking runtime.
 

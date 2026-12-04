@@ -89,9 +89,36 @@ if [ "$PROD_MODE" -eq 1 ] && [ ! -d "dist" ]; then
 fi
 cd "$PROJECT_DIR"
 
-# Set system volume to max
-echo "[start.sh] Setting system volume to max..."
-wpctl set-volume @DEFAULT_AUDIO_SINK@ 1.0 || amixer sset Master 100% 2>/dev/null || true
+# Handheld-case settings (volume cap, battery monitor), written by
+# deploy-pi.sh --handheld. Exported so server.py sees VOLUME_MAX too.
+if [ -f "${PROJECT_DIR}/.env.handheld" ]; then
+    set -a
+    # shellcheck source=/dev/null
+    . "${PROJECT_DIR}/.env.handheld"
+    set +a
+fi
+VOLUME_DEFAULT="${VOLUME_DEFAULT:-1.0}"
+export VOLUME_MAX="${VOLUME_MAX:-1.0}"
+
+# reSpeaker XVF3800 (handheld case): play through it, so its echo cancellation
+# hears what the speakers play, and record from the speech-recognition channel
+# (the "respeaker_asr" source from deploy/pipewire/91-respeaker-asr.conf).
+# Does nothing when there's no reSpeaker.
+if command -v pactl &> /dev/null; then
+    RESPEAKER_SINK="$(pactl list short sinks 2>/dev/null | awk '{print $2}' | grep -i -E 'xvf|respeaker|seeed' | head -n 1 || true)"
+    if [ -n "$RESPEAKER_SINK" ]; then
+        pactl set-default-sink "$RESPEAKER_SINK" && echo "[start.sh] Speaker output: ${RESPEAKER_SINK}"
+    fi
+    if pactl list short sources 2>/dev/null | awk '{print $2}' | grep -qx respeaker_asr; then
+        pactl set-default-source respeaker_asr && echo "[start.sh] Microphone: reSpeaker speech-recognition channel"
+    fi
+fi
+
+# Set the system volume (VOLUME_DEFAULT, never above VOLUME_MAX)
+echo "[start.sh] Setting system volume to ${VOLUME_DEFAULT} (max ${VOLUME_MAX})..."
+wpctl set-volume -l "$VOLUME_MAX" @DEFAULT_AUDIO_SINK@ "$VOLUME_DEFAULT" \
+    || amixer sset Master "$(awk -v v="$VOLUME_DEFAULT" -v m="$VOLUME_MAX" 'BEGIN { if (v > m) v = m; printf "%d%%", v * 100 }')" 2>/dev/null \
+    || true
 
 # Start litert-lm in background
 echo "[start.sh] Starting litert-lm..."

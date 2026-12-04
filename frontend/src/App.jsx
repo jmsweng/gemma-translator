@@ -19,6 +19,8 @@ import TranslatorApp from "./TranslatorApp"
 import SettingsOverlay from "./components/SettingsOverlay"
 import WarmupOverlay from "./components/WarmupOverlay"
 import { useWarmup } from "./hooks/useWarmup"
+import { useBattery, hasBattery } from "./hooks/useBattery"
+import BatteryIndicator from "./components/BatteryIndicator"
 import { testConnectionAPI } from "./utils/api"
 
 // App shell: owns the global config (keyboardMode and themeColor persist in
@@ -50,6 +52,8 @@ function App() {
   // reading level. It is a sticky mode, not a one-shot action, so the button
   // reflects state rather than triggering something.
   const [simpleMode, setSimpleMode] = useState(false)
+  // Battery status (handheld case only; { available: false } elsewhere).
+  const battery = useBattery()
 
   const testConnection = async () => {
     try {
@@ -83,8 +87,9 @@ function App() {
   }, [config.themeColor])
 
   return (
-    <div className="app-container">
+    <div className={`app-container ${hasBattery(battery) ? "has-battery" : ""}`}>
       <div className="config-wrap-right" style={{ opacity: 1 }}>
+        <BatteryIndicator battery={battery} />
         <button
           className={`config-toggle-btn config-toggle-btn-wide ${
             simpleMode ? "active" : ""
@@ -129,6 +134,7 @@ function App() {
           simpleMode={simpleMode}
           inputLocked={bootLocked}
           sttLangs={warmup.status?.stt_langs ?? null}
+          battery={battery}
         />
       </div>
 
@@ -138,6 +144,7 @@ function App() {
         config={config}
         setConfig={setConfig}
         onTestConnection={testConnection}
+        battery={battery}
       />
 
       <WarmupOverlay {...warmup} />

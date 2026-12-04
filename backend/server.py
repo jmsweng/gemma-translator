@@ -37,6 +37,17 @@ from collections import OrderedDict
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SUPPORTED_STT_LANGS = {"en", "ar", "es", "ja", "zh", "ko", "it", "de", "vi"}
 MAX_MODELS = 2
+
+# Highest system volume the UI may set (0.0-1.0). start.sh exports it from
+# .env.handheld; without a handheld config there's no cap.
+try:
+    VOLUME_MAX = min(1.0, max(0.0, float(os.environ.get("VOLUME_MAX", "1.0"))))
+except ValueError:
+    VOLUME_MAX = 1.0
+
+# Battery status written by tools/x1200_monitor.py (handheld case).
+BATTERY_STATUS_FILE = os.environ.get("X1200_STATUS_FILE", "/run/x1200/status.json")
+BATTERY_STALE_S = 120
 # STT model architecture per language, pinned so a moonshine-voice upgrade can't
 # silently swap models. Chosen by transcribing FLEURS test clips (real speakers,
 # known transcripts) on the Pi with tools/eval_stt.py, 2026-11-22 and (de, vi,
@@ -941,7 +952,7 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
                 try:
                     arg = "5%+" if direction == "up" else "5%-"
                     subprocess.run(
-                        ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", arg],
+                        ["wpctl", "set-volume", "-l", f"{VOLUME_MAX:.2f}", "@DEFAULT_AUDIO_SINK@", arg],
                         check=True, timeout=2, env=env,
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
                     )
@@ -972,9 +983,28 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
                     pass
                 return False
 
+            def clamp_vol():
+                # wpctl's -l already caps "up"; this also covers the pactl and
+                # amixer fallbacks, and a volume set above the cap elsewhere.
+                vol = get_vol()
+                cap = round(VOLUME_MAX * 100)
+                if vol is None or vol <= cap:
+                    return
+                for cmd in (["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{VOLUME_MAX:.2f}"],
+                            ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{cap}%"],
+                            ["amixer", "sset", "Master", f"{cap}%"]):
+                    try:
+                        subprocess.run(cmd, check=True, timeout=2, env=env,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        return
+                    except Exception:
+                        pass
+
             success = False
             if action in ("up", "down"):
                 success = set_vol(action)
+                if success:
+                    clamp_vol()
             elif action == "get":
                 success = True
 
@@ -983,7 +1013,8 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
                 self.end_headers()
-                self.wfile.write(json.dumps({"status": "ok", "volume": current_vol}).encode('utf-8'))
+                self.wfile.write(json.dumps({"status": "ok", "volume": current_vol,
+                                             "max": round(VOLUME_MAX * 100)}).encode('utf-8'))
             else:
                 self.send_response(500)
                 self.end_headers()
@@ -992,6 +1023,32 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
             self.send_response(500)
             self.end_headers()
             self.wfile.write(str(e).encode('utf-8'))
+
+    def handle_battery(self):
+        # Battery status from tools/x1200_monitor.py (handheld case). The server
+        # never touches I2C itself: the monitor is the only reader of the X1200.
+        client_ip = self.client_address[0]
+        if client_ip not in ('127.0.0.1', '::1', 'localhost'):
+            self.send_response(403)
+            self.end_headers()
+            self.wfile.write(b'Forbidden: battery status is only accessible locally')
+            return
+        try:
+            with open(BATTERY_STATUS_FILE) as f:
+                status = json.load(f)
+            if not isinstance(status, dict):
+                raise ValueError("status is not an object")
+            age = time.time() - status.get("updated", 0)
+            status["stale"] = age > BATTERY_STALE_S
+        except (OSError, ValueError):
+            status = {"available": False}
+        payload = json.dumps(status).encode('utf-8')
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
 
     def do_POST(self):
         if self.path.startswith('/proxy'):
@@ -1025,6 +1082,10 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
             
         if self.path.startswith('/api/volume'):
             self.handle_volume()
+            return
+
+        if self.path.startswith('/api/battery'):
+            self.handle_battery()
             return
 
         # Clean path to serve static files (strip any ?query cache-buster)
