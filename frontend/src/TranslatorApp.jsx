@@ -55,6 +55,7 @@ const AVAILABLE_LANGUAGES = [
     batteryCriticalLabel: "البطارية منخفضة جدًا — سيتوقف الجهاز قريبًا",
     batteryShutdownLabel: "البطارية فارغة — جارٍ إيقاف التشغيل",
     idlePoweroffLabel: "سيتم إيقاف التشغيل خلال {s} ث — المس للإبقاء قيد التشغيل",
+    translatingLabel: "جارٍ الترجمة...",
     rtl: true,
   },
   {
@@ -68,6 +69,7 @@ const AVAILABLE_LANGUAGES = [
     batteryCriticalLabel: "BATTERY VERY LOW — TURNING OFF SOON",
     batteryShutdownLabel: "BATTERY EMPTY — SHUTTING DOWN",
     idlePoweroffLabel: "TURNING OFF IN {s}s — TOUCH TO KEEP IT ON",
+    translatingLabel: "TRANSLATING...",
   },
   {
     code: "es",
@@ -80,6 +82,7 @@ const AVAILABLE_LANGUAGES = [
     batteryCriticalLabel: "BATERÍA MUY BAJA — SE APAGARÁ PRONTO",
     batteryShutdownLabel: "BATERÍA AGOTADA — APAGANDO",
     idlePoweroffLabel: "SE APAGARÁ EN {s} s — TOCA PARA MANTENER ENCENDIDO",
+    translatingLabel: "TRADUCIENDO...",
   },
   {
     code: "ja",
@@ -92,6 +95,7 @@ const AVAILABLE_LANGUAGES = [
     batteryCriticalLabel: "電池残量がわずかです — まもなく電源が切れます",
     batteryShutdownLabel: "電池切れ — 電源を切っています",
     idlePoweroffLabel: "{s}秒後に電源が切れます — タッチして維持",
+    translatingLabel: "翻訳中...",
   },
   {
     code: "zh",
@@ -104,6 +108,7 @@ const AVAILABLE_LANGUAGES = [
     batteryCriticalLabel: "电量极低 — 即将关机",
     batteryShutdownLabel: "电量耗尽 — 正在关机",
     idlePoweroffLabel: "{s}秒后关机 — 触摸保持开机",
+    translatingLabel: "正在翻译...",
   },
   {
     code: "ko",
@@ -116,6 +121,7 @@ const AVAILABLE_LANGUAGES = [
     batteryCriticalLabel: "배터리 매우 부족 — 곧 꺼집니다",
     batteryShutdownLabel: "배터리 방전 — 전원을 끄는 중",
     idlePoweroffLabel: "{s}초 후 꺼집니다 — 계속 켜려면 터치하세요",
+    translatingLabel: "번역 중...",
   },
   {
     code: "it",
@@ -129,6 +135,7 @@ const AVAILABLE_LANGUAGES = [
     batteryCriticalLabel: "BATTERIA QUASI ESAURITA — SI SPEGNERÀ A BREVE",
     batteryShutdownLabel: "BATTERIA ESAURITA — SPEGNIMENTO IN CORSO",
     idlePoweroffLabel: "SPEGNIMENTO TRA {s}s — TOCCA PER RESTARE ACCESO",
+    translatingLabel: "TRADUZIONE...",
   },
   {
     code: "de",
@@ -141,6 +148,7 @@ const AVAILABLE_LANGUAGES = [
     batteryCriticalLabel: "AKKU FAST LEER — SCHALTET SICH BALD AB",
     batteryShutdownLabel: "AKKU LEER — WIRD AUSGESCHALTET",
     idlePoweroffLabel: "AUSSCHALTEN IN {s}s — TIPPEN ZUM ANLASSEN",
+    translatingLabel: "WIRD ÜBERSETZT...",
   },
   {
     code: "vi",
@@ -153,6 +161,7 @@ const AVAILABLE_LANGUAGES = [
     batteryCriticalLabel: "PIN RẤT YẾU — SẮP TẮT MÁY",
     batteryShutdownLabel: "HẾT PIN — ĐANG TẮT MÁY",
     idlePoweroffLabel: "TẮT MÁY SAU {s}s — CHẠM ĐỂ GIỮ BẬT",
+    translatingLabel: "ĐANG DỊCH...",
   },
 ]
 
@@ -928,6 +937,11 @@ function TranslatorApp({
           analyser={analyser}
           barsCount={parseInt(config.visualizerBars, 10)}
           processingStage={processingStage}
+          targetLang={
+            sourceLane === 1
+              ? AVAILABLE_LANGUAGES[lang2Index]
+              : AVAILABLE_LANGUAGES[lang1Index]
+          }
         />
       </main>
 

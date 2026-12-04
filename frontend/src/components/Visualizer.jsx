@@ -31,6 +31,7 @@ export default function Visualizer({
   analyser,
   barsCount,
   processingStage = null,
+  targetLang = null,
 }) {
   const canvas1Ref = useRef(null)
   const canvas2Ref = useRef(null)
@@ -151,8 +152,14 @@ export default function Visualizer({
       {!isRecording && processingStage && (
         <div className="visualizer-working" role="status" aria-live="polite">
           <div className="visualizer-sweep" aria-hidden="true" />
-          <span className="visualizer-status-pill">
-            {STAGE_LABELS[processingStage] || "WORKING..."}
+          <span
+            className="visualizer-status-pill"
+            lang={processingStage === "translating" && targetLang ? targetLang.code : undefined}
+            dir={processingStage === "translating" && targetLang?.rtl ? "rtl" : undefined}
+          >
+            {processingStage === "translating" && targetLang?.translatingLabel
+              ? targetLang.translatingLabel
+              : STAGE_LABELS[processingStage] || "WORKING..."}
           </span>
         </div>
       )}
