@@ -41,6 +41,7 @@ function App() {
     enableTts: true,
     visualizerBars: 16,
     systemPrompt: "Translator mode",
+    promptMode: localStorage.getItem("promptMode") || "fast",
     themeColor: localStorage.getItem("themeColor") || "#ffa500",
     idleScreenOffSeconds: (() => {
       const v = localStorage.getItem("idleScreenOffSeconds")
@@ -98,6 +99,10 @@ function App() {
   useEffect(() => {
     localStorage.setItem("touchLanguageMode", config.touchLanguageMode)
   }, [config.touchLanguageMode])
+
+  useEffect(() => {
+    localStorage.setItem("promptMode", config.promptMode)
+  }, [config.promptMode])
 
   useEffect(() => {
     if (config.themeColor) {

@@ -435,6 +435,19 @@ MAX_SANE_WARMUP_S = 600.0
 LANG_NAMES = {"ar": "Arabic", "en": "English", "es": "Spanish",
               "ja": "Japanese", "zh": "Chinese", "ko": "Korean",
               "it": "Italian", "de": "German", "vi": "Vietnamese"}
+# Short native-script phrase per language so TTS warm-up exercises each
+# language's phonemizer/G2P on boot and on language switches.
+TTS_WARMUP_TEXT = {
+    "ar": "مرحبا",
+    "en": "Hello",
+    "es": "Hola",
+    "ja": "こんにちは",
+    "zh": "你好",
+    "ko": "안녕하세요",
+    "it": "Ciao",
+    "de": "Hallo",
+    "vi": "Xin chào",
+}
 
 # One condition variable guards all warm-up state. Never wait on _stt_lock /
 # _tts_lock while holding it (a load can hold those for many seconds); use the
@@ -539,7 +552,7 @@ def _warm_llm():
     payload = json.dumps({
         "model": WARMUP_LLM_MODEL,
         "messages": [
-            {"role": "system", "content": 'Translate into Arabic. Reply only with JSON: {"translation": "..."}'},
+            {"role": "system", "content": "Translate from English to Arabic. Output only the translation."},
             {"role": "user", "content": "Hello"},
         ],
     }).encode("utf-8")
@@ -582,7 +595,7 @@ def _run_step(job, st):
         else:
             cold = lang not in _tts_resident
             with _tts_lock:
-                get_tts_engine(lang).synthesize("OK")
+                get_tts_engine(lang).synthesize(TTS_WARMUP_TEXT.get(lang, "Hello"))
         secs = time.monotonic() - t0
         if cold:
             _save_timing(st["id"], secs)

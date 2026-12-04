@@ -159,13 +159,27 @@ const AVAILABLE_LANGUAGES = [
 // How long the 15 % battery notice stays up (it can also be tapped away).
 const BATTERY_LOW_NOTICE_MS = 20000
 
-// Translation system prompts. Both demand a bare {"translation": ...} object;
-// the simple variant adds a reading-level instruction to the same single pass.
-const NORMAL_PROMPT = (src, dst) =>
+// Translation system prompts. "fast" asks for plain text (saves ~7-8 decode
+// tokens and ~80 prefill tokens per call); "slow" keeps the original JSON
+// wrapper. Selectable in Developer Settings -> Translation Prompt.
+const FAST_NORMAL_PROMPT = (src, dst) =>
+  `Translate from ${src.name.split(" ")[0]} to ${dst.name.split(" ")[0]}. Output only the ${dst.name.split(" ")[0]} translation.`
+
+const FAST_SIMPLE_PROMPT = (src, dst) =>
+  `Translate from ${src.name.split(" ")[0]} to ${dst.name.split(" ")[0]} using simple 6th-grade words and short sentences. Replace technical words with everyday words while keeping the exact meaning. Output only the ${dst.name.split(" ")[0]} translation.`
+
+const SLOW_NORMAL_PROMPT = (src, dst) =>
   `You are a high-performance translator. Your task is to translate text from ${src.name.split(" ")[0]} into ${dst.name.split(" ")[0]}.\nYou MUST format your response as a valid JSON object matching this structure:\n{\n  "translation": "High-quality, natural translation into ${dst.name.split(" ")[0]}"\n}\nDo NOT return anything else except this JSON object. No Markdown block wraps (no \`\`\`json), no introductory text, no conversational text. Start directly with "{" and end directly with "}".`
 
-const SIMPLE_PROMPT = (src, dst) =>
+const SLOW_SIMPLE_PROMPT = (src, dst) =>
   `You are a high-performance translator. Your task is to translate text from ${src.name.split(" ")[0]} into ${dst.name.split(" ")[0]}.\nSimplify the translation to a 6th-grade reading level: use short sentences, common everyday words, and avoid technical jargon, idioms, or complex grammar, while still preserving the original meaning as accurately as possible.\nYou MUST format your response as a valid JSON object matching this structure:\n{\n  "translation": "High-quality, natural translation into ${dst.name.split(" ")[0]}"\n}\nDo NOT return anything else except this JSON object. No Markdown block wraps (no \`\`\`json), no introductory text, no conversational text. Start directly with "{" and end directly with "}".`
+
+const getSystemPrompt = (src, dst, { simple = false, promptMode = "fast" } = {}) => {
+  if (promptMode === "slow") {
+    return simple ? SLOW_SIMPLE_PROMPT(src, dst) : SLOW_NORMAL_PROMPT(src, dst)
+  }
+  return simple ? FAST_SIMPLE_PROMPT(src, dst) : FAST_NORMAL_PROMPT(src, dst)
+}
 
 function TranslatorApp({
   config,
@@ -535,9 +549,8 @@ function TranslatorApp({
 
     // 2. Translation. Simple mode folds the plain-language instruction into
     // this same pass, so there is no extra round trip.
-    const systemPrompt = simpleMode
-      ? SIMPLE_PROMPT(src, dst)
-      : NORMAL_PROMPT(src, dst)
+    const promptMode = config.promptMode || "fast"
+    const systemPrompt = getSystemPrompt(src, dst, { simple: simpleMode, promptMode })
 
     try {
       const result = await translateText(
@@ -575,7 +588,11 @@ function TranslatorApp({
       try {
         const back = await translateText(
           result.translation,
-          { ...config, modelName: config.modelName, systemPrompt: NORMAL_PROMPT(dst, src) },
+          {
+            ...config,
+            modelName: config.modelName,
+            systemPrompt: getSystemPrompt(dst, src, { simple: false, promptMode }),
+          },
           job.controller.signal,
         )
         if (!live()) return

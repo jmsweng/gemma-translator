@@ -295,6 +295,22 @@ export default function SettingsOverlay({
           </select>
         </div>
 
+        <div className="form-group">
+          <label>Translation Prompt</label>
+          <select
+            value={config.promptMode || "fast"}
+            onChange={(e) => handleChange("promptMode", e.target.value)}
+          >
+            <option value="fast">Fast prompt — plain text (default)</option>
+            <option value="slow">Slow prompt — JSON wrapper</option>
+          </select>
+          {config.promptMode === "slow" && (
+            <div className="prompt-mode-warning" role="alert">
+              Warning: Slow prompt is slower and less accurate on this model (and may fail to translate in simple-language mode).
+            </div>
+          )}
+        </div>
+
         <div className="form-row-checkboxes">
           <label className="checkbox-container">
             <input

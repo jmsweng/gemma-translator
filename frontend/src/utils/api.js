@@ -150,37 +150,47 @@ async function requestCompletion(userText, config, signal) {
   }
 }
 
-// The prompts demand a bare JSON object, but we still tolerate ``` fences
-// and fall back to the raw reply text if parsing fails.
-function extractJsonField(modelResponse, field) {
-  try {
-    let cleanJson = modelResponse.trim()
-    if (cleanJson.startsWith("```json")) {
-      cleanJson = cleanJson.slice(7)
-    }
-    if (cleanJson.startsWith("```")) {
-      cleanJson = cleanJson.slice(3)
-    }
-    if (cleanJson.endsWith("```")) {
-      cleanJson = cleanJson.slice(0, -3)
-    }
-    cleanJson = cleanJson.trim()
-
-    const parsed = JSON.parse(cleanJson)
-    return parsed[field] || ""
-  } catch (e) {
-    return modelResponse
+// Slow-mode prompts demand a bare JSON object, while fast-mode prompts
+// return plain text. Tolerate ``` fences, unwrap {"translation": ...} when
+// present, and strip stray outer quotes if the input wasn't quoted.
+function extractTranslation(modelResponse, field, inputText = "") {
+  let clean = modelResponse.trim()
+  if (clean.startsWith("```json")) {
+    clean = clean.slice(7)
+  } else if (clean.startsWith("```")) {
+    clean = clean.slice(3)
   }
+  if (clean.endsWith("```")) {
+    clean = clean.slice(0, -3)
+  }
+  clean = clean.trim()
+
+  if (clean.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(clean)
+      if (parsed && typeof parsed[field] === "string") {
+        return parsed[field]
+      }
+    } catch {
+      // Fall back to plain text below.
+    }
+  }
+
+  const trimmedInput = inputText.trim()
+  const inputQuoted = trimmedInput.startsWith('"') && trimmedInput.endsWith('"')
+  if (!inputQuoted && clean.length >= 2 && clean.startsWith('"') && clean.endsWith('"')) {
+    clean = clean.slice(1, -1).trim()
+  }
+  return clean
 }
 
-// Expects a system prompt asking for {"translation": ...}. Pass an
-// AbortSignal to let the speaker cancel; the fetch then rejects with an
-// AbortError. (The backend proxy still waits for litert-lm to finish, so
+// Pass an AbortSignal to let the speaker cancel; the fetch then rejects with
+// an AbortError. (The backend proxy still waits for litert-lm to finish, so
 // Gemma may keep generating the abandoned reply for a few seconds.)
 export async function translateText(transcribedText, config, signal) {
   const result = await requestCompletion(transcribedText, config, signal)
   return {
-    translation: extractJsonField(result.content, "translation"),
+    translation: extractTranslation(result.content, "translation", transcribedText),
     duration: result.duration,
     tokens: result.tokens,
   }
