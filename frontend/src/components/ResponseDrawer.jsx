@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-import React, { useEffect } from "react"
+import React, { useEffect, useRef, useState } from "react"
 import { useScrollHint } from "../hooks/useScrollHint"
+import PressButton from "./PressButton"
 
 // Result panel: transcription and translation bubbles in a chat-style layout,
 // with a first-run placeholder before any recording.
@@ -48,7 +49,25 @@ export default function ResponseDrawer({
   processingStage = null,
   sourceLang = null,
   targetLang = null,
+  canReplay = false,
+  onReplay = null,
+  placeholderLangs = null,
 }) {
+  const [replayPressed, setReplayPressed] = useState(false)
+  const replayPressedAtRef = useRef(0)
+  const replayTimerRef = useRef(null)
+
+  useEffect(() => () => clearTimeout(replayTimerRef.current), [])
+
+  const releaseReplay = () => {
+    clearTimeout(replayTimerRef.current)
+    const wait = Math.max(0, 140 - (Date.now() - replayPressedAtRef.current))
+    if (wait === 0) {
+      setReplayPressed(false)
+    } else {
+      replayTimerRef.current = setTimeout(() => setReplayPressed(false), wait)
+    }
+  }
   // Determine if we have any data to show (or if the drawer was explicitly activated)
   const hasData = isActive || transcriptionSource !== ""
 
@@ -90,7 +109,13 @@ export default function ResponseDrawer({
         <div className="chat-panel" ref={panelRef}>
         {!hasData ? (
           <div className="initial-placeholder">
-            {placeholderText || "Select languages, push to talk"}
+            {placeholderLangs?.length
+              ? placeholderLangs.map((l) => (
+                  <div key={l.code} lang={l.code} dir={l.rtl ? "rtl" : "ltr"}>
+                    {l.placeholderLabel}
+                  </div>
+                ))
+              : placeholderText || "Select languages, push to talk"}
           </div>
         ) : (
           <>
@@ -113,7 +138,7 @@ export default function ResponseDrawer({
                 )}
               </div>
               {awaitingApproval || isApproved ? (
-                <button
+                <PressButton
                   className={`roundtrip-check ${isApproved ? "checked" : ""}`}
                   onClick={onApprove}
                   disabled={isApproved}
@@ -139,10 +164,10 @@ export default function ResponseDrawer({
                       <path d="M4 12.5l5.5 5.5L20 6.5" />
                     </svg>
                   ) : null}
-                </button>
+                </PressButton>
               ) : null}
               {canCancel ? (
-                <button
+                <PressButton
                   className="cancel-translation"
                   onClick={onCancel}
                   aria-label="Cancel this translation"
@@ -160,15 +185,55 @@ export default function ResponseDrawer({
                   >
                     <path d="M6 6l12 12M18 6L6 18" />
                   </svg>
-                </button>
+                </PressButton>
               ) : null}
             </div>
             <div className={`chat-row chat-row-${targetSide}`}>
               <div
-                className={`chat-bubble bubble-${targetSide} bubble-translation${targetWorking ? " bubble-working" : ""}`}
+                className={`chat-bubble bubble-${targetSide} bubble-translation${
+                  canReplay ? "" : " no-replay"
+                }${replayPressed ? " pressed" : ""}${
+                  targetWorking ? " bubble-working" : ""
+                }`}
+                role={canReplay ? "button" : undefined}
+                tabIndex={canReplay ? 0 : undefined}
+                aria-label={canReplay ? "Replay translation" : undefined}
+                onPointerDown={
+                  canReplay
+                    ? () => {
+                        clearTimeout(replayTimerRef.current)
+                        replayPressedAtRef.current = Date.now()
+                        setReplayPressed(true)
+                      }
+                    : undefined
+                }
+                onPointerUp={canReplay ? releaseReplay : undefined}
+                onPointerCancel={canReplay ? releaseReplay : undefined}
+                onPointerLeave={canReplay ? releaseReplay : undefined}
+                onClick={canReplay ? () => onReplay?.() : undefined}
               >
-                <div className="bubble-label">
-                  {translationTarget || "LANG 2"}
+                <div className="bubble-label-row">
+                  <div className="bubble-label">
+                    {translationTarget || "LANG 2"}
+                  </div>
+                  {canReplay && (
+                    <svg
+                      className="replay-icon"
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                      <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+                      <path d="M18.5 5.5a9 9 0 0 1 0 13" />
+                    </svg>
+                  )}
                 </div>
                 <div
                   className="bubble-text"

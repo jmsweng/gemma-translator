@@ -33,6 +33,7 @@ export default function Visualizer({
   processingStage = null,
   sourceLang = null,
   targetLang = null,
+  recordingSeconds = 0,
 }) {
   const canvas1Ref = useRef(null)
   const canvas2Ref = useRef(null)
@@ -150,6 +151,14 @@ export default function Visualizer({
           style={{ display: "block", width: "100%" }}
         ></canvas>
       </div>
+      {isRecording && (
+        <div className="timer-wrap" aria-live="off">
+          <span className="timer-text">
+            {Math.floor(recordingSeconds / 60)}:
+            {String(recordingSeconds % 60).padStart(2, "0")}
+          </span>
+        </div>
+      )}
       {!isRecording && processingStage && (() => {
         const pillLang =
           processingStage === "translating" ? targetLang : sourceLang

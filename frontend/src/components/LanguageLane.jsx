@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useRef } from "react"
+import React, { useEffect, useRef, useState } from "react"
 
 // One person's lane: the vertical "revolver" language selector plus the
 // recording highlight state. The ◀▶ arrows stay in the DOM for layout but are
@@ -31,6 +31,21 @@ export default function LanguageLane({
   onTapLanguage,
 }) {
   const drumRef = useRef(null)
+  const [pressed, setPressed] = useState(false)
+  const pressedAtRef = useRef(0)
+  const pressTimerRef = useRef(null)
+
+  useEffect(() => () => clearTimeout(pressTimerRef.current), [])
+
+  const releasePress = () => {
+    clearTimeout(pressTimerRef.current)
+    const wait = Math.max(0, 140 - (Date.now() - pressedAtRef.current))
+    if (wait === 0) {
+      setPressed(false)
+    } else {
+      pressTimerRef.current = setTimeout(() => setPressed(false), wait)
+    }
+  }
 
   // Slide the drum so the current language row is in the viewport.
   // The 24px row height must match .revolver-item in style.css.
@@ -50,6 +65,11 @@ export default function LanguageLane({
     if (!isRecording) onRotate(1)
   }
 
+  const currentLang = languages[currentIndex]
+  const showEnglishSub =
+    currentLang &&
+    (currentLang.nativeName || "").toLowerCase() !== currentLang.name.toLowerCase()
+
   return (
     <section
       className={`language-lane lane-${laneId === 1 ? "one" : "two"} ${isRecording ? "recording" : ""} ${isActivePerson ? "selected" : ""}`}
@@ -67,20 +87,33 @@ export default function LanguageLane({
           ◀
         </button>
         <div
-          className="revolver-viewport"
+          className={`revolver-viewport${pressed ? " pressed" : ""}`}
           role="button"
           onPointerDown={(e) => {
             e.preventDefault()
-            if (!isRecording && onTapLanguage) onTapLanguage()
+            if (isRecording) return
+            clearTimeout(pressTimerRef.current)
+            pressedAtRef.current = Date.now()
+            setPressed(true)
+            onTapLanguage?.()
           }}
+          onPointerUp={releasePress}
+          onPointerCancel={releasePress}
+          onPointerLeave={releasePress}
         >
           <div className="revolver-drum" ref={drumRef}>
-            {languages.map((l, i) => (
-              <div key={l.code} className="revolver-item">
-                {l.name.split(" ")[0].toUpperCase()}
+            {languages.map((l) => (
+              <div
+                key={l.code}
+                className="revolver-item"
+                lang={l.code}
+                dir={l.rtl ? "rtl" : "ltr"}
+              >
+                {l.nativeName || l.name.split(" ")[0]}
               </div>
             ))}
           </div>
+          <span className="lane-tap-hint" aria-hidden="true">▾</span>
         </div>
         <button
           className="rotator-arrow"
@@ -90,8 +123,11 @@ export default function LanguageLane({
           ▶
         </button>
       </div>
+      {showEnglishSub && (
+        <span className="lane-sub-label">{currentLang.name.toUpperCase()}</span>
+      )}
       <span className="language-name" style={{ display: "none" }}>
-        {languages[currentIndex].name}
+        {currentLang.name}
       </span>
       <div className="corner-brackets"></div>
     </section>

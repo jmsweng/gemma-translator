@@ -16,6 +16,7 @@
 
 import React, { useEffect, useState } from "react"
 import { useScrollHint } from "../hooks/useScrollHint"
+import PressButton from "./PressButton"
 
 // Full-screen language chooser for touchscreen use. Opened by tapping a
 // lane's language readout. Tiles are sized for fingers, not cursors.
@@ -69,9 +70,9 @@ function PickerPanel({
       >
         <div className="language-picker-header">
           <span>PERSON {laneId} LANGUAGE</span>
-          <button className="language-picker-close" onPointerDown={onClose}>
+          <PressButton className="language-picker-close" onPointerDown={onClose}>
             ✕
-          </button>
+          </PressButton>
         </div>
         <div className="scroll-hint-wrap">
           <div
@@ -80,28 +81,39 @@ function PickerPanel({
             onScroll={(e) => setCanScrollUp(e.currentTarget.scrollTop > 4)}
           >
             {languages.map((l, i) => (
-              <button
+              <PressButton
                 key={l.code}
                 className={`language-tile ${i === currentIndex ? "current" : ""} ${
                   i === otherIndex ? "taken" : ""
                 }`}
                 onClick={() => onSelect(i)}
               >
-                {l.name.split(" ")[0].toUpperCase()}
+                <span
+                  className="language-tile-native"
+                  lang={l.code}
+                  dir={l.rtl ? "rtl" : "ltr"}
+                >
+                  {l.nativeName || l.name}
+                </span>
+                {(l.nativeName || "").toLowerCase() !== l.name.toLowerCase() && (
+                  <span className="language-tile-english">
+                    {l.name.toUpperCase()}
+                  </span>
+                )}
                 {l.listenOnly && (
                   <span className="language-tile-note">LISTEN ONLY</span>
                 )}
-              </button>
+              </PressButton>
             ))}
           </div>
           {(hasMore || canScrollUp) && (
-            <button
+            <PressButton
               className="picker-scroll-btn"
               onClick={scrollStep}
               aria-label={hasMore ? "More languages" : "Back to top"}
             >
               {hasMore ? "▼" : "▲"}
-            </button>
+            </PressButton>
           )}
         </div>
       </div>

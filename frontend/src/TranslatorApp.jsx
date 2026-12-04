@@ -47,9 +47,11 @@ const AVAILABLE_LANGUAGES = [
   {
     code: "ar",
     name: "Arabic",
+    nativeName: "العربية",
     voice: "tts",
     ttsLang: "ar",
     talkLabel: "اضغط للتحدث",
+    placeholderLabel: "اختر اللغات ثم اضغط للتحدث",
     simpleLabel: "وضع اللغة المبسطة مفعّل",
     batteryLowLabel: "البطارية منخفضة — اشحنها قريبًا",
     batteryCriticalLabel: "البطارية منخفضة جدًا — سيتوقف الجهاز قريبًا",
@@ -65,9 +67,11 @@ const AVAILABLE_LANGUAGES = [
   {
     code: "en",
     name: "English",
+    nativeName: "English",
     voice: "tts",
     ttsLang: "en",
     talkLabel: "HOLD TO TALK",
+    placeholderLabel: "SELECT LANGUAGES, PUSH TO TALK",
     simpleLabel: "SIMPLE LANGUAGE ON",
     batteryLowLabel: "BATTERY LOW — PLUG IN SOON",
     batteryCriticalLabel: "BATTERY VERY LOW — TURNING OFF SOON",
@@ -82,9 +86,11 @@ const AVAILABLE_LANGUAGES = [
   {
     code: "es",
     name: "Spanish",
+    nativeName: "Español",
     voice: "tts",
     ttsLang: "es",
     talkLabel: "MANTÉN PARA HABLAR",
+    placeholderLabel: "ELIGE IDIOMAS, MANTÉN PARA HABLAR",
     simpleLabel: "LENGUAJE SENCILLO ACTIVADO",
     batteryLowLabel: "BATERÍA BAJA — CONÉCTALO PRONTO",
     batteryCriticalLabel: "BATERÍA MUY BAJA — SE APAGARÁ PRONTO",
@@ -99,9 +105,11 @@ const AVAILABLE_LANGUAGES = [
   {
     code: "ja",
     name: "Japanese",
+    nativeName: "日本語",
     voice: "tts",
     ttsLang: "ja",
     talkLabel: "押して話す",
+    placeholderLabel: "言語を選び、押して話してください",
     simpleLabel: "やさしい言葉モード オン",
     batteryLowLabel: "電池残量が少なくなっています — 充電してください",
     batteryCriticalLabel: "電池残量がわずかです — まもなく電源が切れます",
@@ -116,9 +124,11 @@ const AVAILABLE_LANGUAGES = [
   {
     code: "zh",
     name: "Chinese",
+    nativeName: "中文",
     voice: "tts",
     ttsLang: "zh",
     talkLabel: "按住说话",
+    placeholderLabel: "选择语言，按住说话",
     simpleLabel: "简明语言模式已开启",
     batteryLowLabel: "电量低 — 请尽快充电",
     batteryCriticalLabel: "电量极低 — 即将关机",
@@ -133,9 +143,11 @@ const AVAILABLE_LANGUAGES = [
   {
     code: "ko",
     name: "Korean",
+    nativeName: "한국어",
     voice: "tts",
     ttsLang: "ko",
     talkLabel: "눌러서 말하기",
+    placeholderLabel: "언어를 선택하고 눌러서 말하세요",
     simpleLabel: "쉬운 말 모드 켜짐",
     batteryLowLabel: "배터리 부족 — 곧 충전하세요",
     batteryCriticalLabel: "배터리 매우 부족 — 곧 꺼집니다",
@@ -150,9 +162,11 @@ const AVAILABLE_LANGUAGES = [
   {
     code: "it",
     name: "Italian",
+    nativeName: "Italiano",
     voice: "tts",
     ttsLang: "it",
     talkLabel: "TIENI PREMUTO PER PARLARE",
+    placeholderLabel: "SCEGLI LE LINGUE, TIENI PREMUTO PER PARLARE",
     listenOnlyLabel: "SOLO ASCOLTO",
     simpleLabel: "LINGUAGGIO SEMPLICE ATTIVO",
     batteryLowLabel: "BATTERIA SCARICA — COLLEGA PRESTO IL CARICATORE",
@@ -168,9 +182,11 @@ const AVAILABLE_LANGUAGES = [
   {
     code: "de",
     name: "German",
+    nativeName: "Deutsch",
     voice: "tts",
     ttsLang: "de",
     talkLabel: "ZUM SPRECHEN HALTEN",
+    placeholderLabel: "SPRACHEN WÄHLEN, ZUM SPRECHEN HALTEN",
     simpleLabel: "EINFACHE SPRACHE AN",
     batteryLowLabel: "AKKU SCHWACH — BALD AUFLADEN",
     batteryCriticalLabel: "AKKU FAST LEER — SCHALTET SICH BALD AB",
@@ -185,9 +201,11 @@ const AVAILABLE_LANGUAGES = [
   {
     code: "vi",
     name: "Vietnamese",
+    nativeName: "Tiếng Việt",
     voice: "tts",
     ttsLang: "vi",
     talkLabel: "GIỮ ĐỂ NÓI",
+    placeholderLabel: "CHỌN NGÔN NGỮ, GIỮ ĐỂ NÓI",
     simpleLabel: "CHẾ ĐỘ NGÔN NGỮ ĐƠN GIẢN BẬT",
     batteryLowLabel: "PIN YẾU — HÃY SẠC SỚM",
     batteryCriticalLabel: "PIN RẤT YẾU — SẮP TẮT MÁY",
@@ -297,9 +315,21 @@ function TranslatorApp({
   const jobRef = useRef(null)
   const [processingStage, setProcessingStage] = useState(null)
   const [isSpeaking, setIsSpeaking] = useState(false)
+  const [replayableTranslation, setReplayableTranslation] = useState(null)
+  const [recordingSeconds, setRecordingSeconds] = useState(0)
 
   const { isRecording, startRecording, stopRecording, analyser, micError } =
     useAudioRecorder()
+
+  useEffect(() => {
+    if (!isRecording) {
+      setRecordingSeconds(0)
+      return
+    }
+    setRecordingSeconds(0)
+    const t = setInterval(() => setRecordingSeconds((s) => s + 1), 1000)
+    return () => clearInterval(t)
+  }, [isRecording])
 
   useEffect(() => {
     onBusyChange?.(isRecording || processingStage !== null || isSpeaking)
@@ -587,6 +617,7 @@ function TranslatorApp({
     })
     setMetaText("")
     setPendingTranslation(null)
+    setReplayableTranslation(null)
     setAwaitingApproval(false)
     setIsApproved(false)
 
@@ -638,6 +669,7 @@ function TranslatorApp({
         setProcessingStage(null)
         setTranslationData((prev) => ({ ...prev, text: result.translation }))
         setMetaText(`Duration: ${result.duration}s | Tokens: ${result.tokens}`)
+        setReplayableTranslation({ text: result.translation, ttsLang: dst.ttsLang })
         if (config.enableTts) {
           playTTS(result.translation, dst.ttsLang, finished)
         } else {
@@ -721,6 +753,7 @@ function TranslatorApp({
     setAwaitingApproval(false)
     setIsApproved(false)
     setPendingTranslation(null)
+    setReplayableTranslation(null)
     setTranslationData((prev) => ({
       ...prev,
       text: job.src?.cancelledLabel || "— cancelled —",
@@ -737,6 +770,10 @@ function TranslatorApp({
     setIsApproved(true)
     setAwaitingApproval(false)
     setTranslationData((prev) => ({ ...prev, text: pendingTranslation.text }))
+    setReplayableTranslation({
+      text: pendingTranslation.text,
+      ttsLang: pendingTranslation.ttsLang,
+    })
     playBlip("speaker")
     const job = jobRef.current
     const finished = () => {
@@ -752,6 +789,14 @@ function TranslatorApp({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingTranslation, config.enableTts])
+
+  const handleReplayTranslation = useCallback(() => {
+    if (!replayableTranslation || isRecording || processingStage !== null || !config.enableTts) {
+      return
+    }
+    playBlip("speaker")
+    playTTS(replayableTranslation.text, replayableTranslation.ttsLang)
+  }, [replayableTranslation, isRecording, processingStage, config.enableTts, playTTS])
 
   // Push-to-talk keyboard control (two modes, see README):
   // landscape = one "active person" driven by Space/Z/arrows;
@@ -905,6 +950,9 @@ function TranslatorApp({
         processingStage={processingStage}
         sourceLang={activeSourceLang}
         targetLang={activeTargetLang}
+        canReplay={!!replayableTranslation && !isRecording && processingStage === null && config.enableTts}
+        onReplay={handleReplayTranslation}
+        placeholderLangs={noticeLanguages}
       />
 
       {/* Simple-language mode banner: one line per lane, each in that lane's
@@ -1019,6 +1067,7 @@ function TranslatorApp({
           processingStage={processingStage}
           sourceLang={activeSourceLang}
           targetLang={activeTargetLang}
+          recordingSeconds={recordingSeconds}
         />
       </main>
 
