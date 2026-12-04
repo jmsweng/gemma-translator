@@ -21,6 +21,19 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CURRENT_USER="$(whoami)"
 CURRENT_UID="$(id -u)"
 
+# --handheld: also set up the handheld battery case (Geekworm X1200 UPS and
+# Seeed reSpeaker XVF3800). Off by default: PSU_MAX_CURRENT=5000 is only safe
+# with a supply that can really deliver 5 A, like the X1200.
+HANDHELD=0
+for arg in "$@"; do
+    case "$arg" in
+        --handheld) HANDHELD=1 ;;
+    esac
+done
+NEEDS_REBOOT=0
+# pactl/systemctl --user need the session's runtime dir, which an SSH login may not set.
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/${CURRENT_UID}}"
+
 echo "==========================================================="
 echo "Gemma Offline Translator — Pi Automated Deployment"
 echo "Project Dir: ${PROJECT_DIR}"
@@ -32,7 +45,7 @@ if [ "$(uname -s)" != "Linux" ]; then
     echo "[WARNING] Current OS: $(uname -s)."
 fi
 
-echo "[1/8] Installing OS dependencies..."
+echo "[1/9] Installing OS dependencies..."
 if command -v apt-get &> /dev/null; then
     sudo apt-get update
     sudo apt-get install -y python3-venv python3-pip ffmpeg libasound2-dev pulseaudio-utils alsa-utils
@@ -58,22 +71,102 @@ if [ -n "$NODE_MAJOR" ] && [ "$NODE_MAJOR" -lt 18 ] 2>/dev/null; then
     echo "[WARNING] Step 3 (npm build) may fail. Please upgrade Node.js first."
 fi
 
-echo "[2/8] Running backend environment setup..."
+echo "[2/9] Running backend environment setup..."
 "${PROJECT_DIR}/setup.sh"
 
-echo "[3/8] Installing frontend dependencies & building production UI..."
+echo "[3/9] Installing frontend dependencies & building production UI..."
 npm --prefix "${PROJECT_DIR}/frontend" install
 npm --prefix "${PROJECT_DIR}/frontend" run build
 
-echo "[4/8] Downloading LiteRT model..."
+echo "[4/9] Downloading LiteRT model..."
 "${PROJECT_DIR}/download_model.sh"
 
-echo "[5/8] Downloading Moonshine speech models (STT + TTS) for offline use..."
+echo "[5/9] Downloading Moonshine speech models (STT + TTS) for offline use..."
 # The kiosk runs offline and the server loads models on first use, so fetch
 # every pinned model and voice now while the network is up.
 "${PROJECT_DIR}/venv/bin/python" "${PROJECT_DIR}/backend/download_models.py"
 
-echo "[6/8] Registering systemd service..."
+if [ "$HANDHELD" -eq 1 ]; then
+    echo "[6/9] Configuring the handheld case (X1200 UPS + reSpeaker)..."
+    # Settings file: copied once, then yours to edit (git-ignored).
+    if [ ! -f "${PROJECT_DIR}/.env.handheld" ]; then
+        cp "${PROJECT_DIR}/deploy/handheld.env" "${PROJECT_DIR}/.env.handheld"
+        echo "[INFO] Created ${PROJECT_DIR}/.env.handheld (volume and battery settings)."
+    fi
+
+    if command -v apt-get &> /dev/null; then
+        sudo apt-get install -y i2c-tools python3-smbus2
+    fi
+
+    # The X1200's battery gauge is on I2C bus 1 (address 0x36).
+    if command -v raspi-config &> /dev/null; then
+        sudo raspi-config nonint do_i2c 0
+    else
+        echo "[WARNING] raspi-config not found: enable I2C yourself."
+    fi
+
+    # Full current on the USB ports: the reSpeaker and its speaker amp run from one.
+    CONFIG_TXT="/boot/firmware/config.txt"
+    [ -f "$CONFIG_TXT" ] || CONFIG_TXT="/boot/config.txt"
+    if [ -f "$CONFIG_TXT" ] && ! grep -q "^usb_max_current_enable=1" "$CONFIG_TXT"; then
+        echo "usb_max_current_enable=1" | sudo tee -a "$CONFIG_TXT" > /dev/null
+        echo "[INFO] Added usb_max_current_enable=1 to ${CONFIG_TXT}."
+        NEEDS_REBOOT=1
+    fi
+
+    # Bootloader: allow 5 A from the X1200 (it can't negotiate it like a USB-C
+    # PD supply), and turn the 5 V outputs off after shutdown so nothing keeps
+    # draining the cells.
+    if command -v rpi-eeprom-config &> /dev/null; then
+        EEPROM_CUR="$(sudo rpi-eeprom-config)"
+        EEPROM_NEW="$EEPROM_CUR"
+        EEPROM_CHANGED=0
+        for kv in PSU_MAX_CURRENT=5000 POWER_OFF_ON_HALT=1; do
+            key="${kv%%=*}"
+            if ! printf '%s\n' "$EEPROM_CUR" | grep -qx "$kv"; then
+                EEPROM_NEW="$(printf '%s\n' "$EEPROM_NEW" | grep -v "^${key}=")"$'\n'"${kv}"
+                EEPROM_CHANGED=1
+            fi
+        done
+        if [ "$EEPROM_CHANGED" -eq 1 ]; then
+            EEPROM_TMP="$(mktemp)"
+            printf '%s\n' "$EEPROM_NEW" > "$EEPROM_TMP"
+            sudo rpi-eeprom-config --apply "$EEPROM_TMP"
+            rm -f "$EEPROM_TMP"
+            echo "[INFO] Bootloader settings updated (PSU_MAX_CURRENT=5000, POWER_OFF_ON_HALT=1)."
+            NEEDS_REBOOT=1
+        fi
+    else
+        echo "[WARNING] rpi-eeprom-config not found: set PSU_MAX_CURRENT=5000 and POWER_OFF_ON_HALT=1 yourself."
+    fi
+
+    # Battery monitor: status for the UI and low-battery shutdown.
+    sed -e "s|{{PROJECT_DIR}}|${PROJECT_DIR}|g" "${PROJECT_DIR}/deploy/x1200-monitor.service" \
+        | sudo tee /etc/systemd/system/x1200-monitor.service > /dev/null
+    sudo chmod 644 /etc/systemd/system/x1200-monitor.service
+    sudo systemctl daemon-reload
+    sudo systemctl enable x1200-monitor.service
+    sudo systemctl restart x1200-monitor.service
+
+    # Microphone: a virtual source with only the reSpeaker's speech-recognition
+    # channel. Needs the reSpeaker plugged in now to learn its source name.
+    RESPEAKER_SOURCE="$(pactl list short sources 2>/dev/null | awk '{print $2}' \
+        | grep -i -E 'xvf|respeaker|seeed' | grep -v -E '\.monitor$|respeaker_asr' | head -n 1 || true)"
+    if [ -n "$RESPEAKER_SOURCE" ]; then
+        PW_CONF_DIR="/home/${CURRENT_USER}/.config/pipewire/pipewire.conf.d"
+        mkdir -p "$PW_CONF_DIR"
+        sed -e "s|{{RESPEAKER_SOURCE}}|${RESPEAKER_SOURCE}|g" \
+            "${PROJECT_DIR}/deploy/pipewire/91-respeaker-asr.conf" > "${PW_CONF_DIR}/91-respeaker-asr.conf"
+        systemctl --user restart pipewire pipewire-pulse wireplumber 2>/dev/null || true
+        echo "[INFO] reSpeaker speech-recognition source configured (from ${RESPEAKER_SOURCE})."
+    else
+        echo "[WARNING] reSpeaker not found among audio sources. Plug it in and re-run with --handheld."
+    fi
+else
+    echo "[6/9] Handheld case setup skipped (run with --handheld for the X1200 UPS and reSpeaker)."
+fi
+
+echo "[7/9] Registering systemd service..."
 SERVICE_FILE="/etc/systemd/system/gemma-translator.service"
 TEMPLATE_FILE="${PROJECT_DIR}/deploy/gemma-translator.service"
 
@@ -88,7 +181,7 @@ if [ -f "$TEMPLATE_FILE" ]; then
     sudo systemctl enable gemma-translator.service
     sudo systemctl restart gemma-translator.service
 
-    echo "[7/8] Configuring GUI kiosk autostart..."
+    echo "[8/9] Configuring GUI kiosk autostart..."
     LXSESSION_DIR="/home/${CURRENT_USER}/.config/lxsession/rpd-x"
     AUTOSTART_FILE="${LXSESSION_DIR}/autostart"
     if [ -d "$LXSESSION_DIR" ] || [ -f "/etc/xdg/lxsession/rpd-x/autostart" ]; then
@@ -103,7 +196,7 @@ if [ -f "$TEMPLATE_FILE" ]; then
         echo "[INFO] LXDE rpd-x session not detected. Skipping LXDE autostart config."
     fi
 
-    echo "[8/8] Systemd service configured and started."
+    echo "[9/9] Systemd service configured and started."
     systemctl status --no-pager gemma-translator.service || true
 else
     echo "[ERROR] Template file ${TEMPLATE_FILE} not found."
@@ -113,3 +206,6 @@ fi
 echo "==========================================================="
 echo "Deployment complete! Appliance running at http://localhost:3000"
 echo "==========================================================="
+if [ "$NEEDS_REBOOT" -eq 1 ]; then
+    echo "[INFO] Reboot to apply the new boot and bootloader settings: sudo reboot"
+fi

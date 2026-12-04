@@ -40,8 +40,9 @@ import { playBlip } from "./utils/audio-blip"
 // listenOnly marks a language with a voice but no speech recognition: that
 // lane can hear translations but its talk button is disabled and shows
 // listenOnlyLabel. It is set at runtime for any language missing from the
-// backend's stt_langs (e.g. Italian when its local model isn't installed). Keep new languages at the end — lane
-// state is stored as an index into this list.
+// backend's stt_langs (e.g. Italian when its local model isn't installed).
+// battery*Label are the handheld case's battery notices. Keep new languages
+// at the end — lane state is stored as an index into this list.
 const AVAILABLE_LANGUAGES = [
   {
     code: "ar",
@@ -50,6 +51,9 @@ const AVAILABLE_LANGUAGES = [
     ttsLang: "ar",
     talkLabel: "اضغط للتحدث",
     simpleLabel: "وضع اللغة المبسطة مفعّل",
+    batteryLowLabel: "البطارية منخفضة — اشحنها قريبًا",
+    batteryCriticalLabel: "البطارية منخفضة جدًا — سيتوقف الجهاز قريبًا",
+    batteryShutdownLabel: "البطارية فارغة — جارٍ إيقاف التشغيل",
     rtl: true,
   },
   {
@@ -59,6 +63,9 @@ const AVAILABLE_LANGUAGES = [
     ttsLang: "en",
     talkLabel: "HOLD TO TALK",
     simpleLabel: "SIMPLE LANGUAGE ON",
+    batteryLowLabel: "BATTERY LOW — PLUG IN SOON",
+    batteryCriticalLabel: "BATTERY VERY LOW — TURNING OFF SOON",
+    batteryShutdownLabel: "BATTERY EMPTY — SHUTTING DOWN",
   },
   {
     code: "es",
@@ -67,6 +74,9 @@ const AVAILABLE_LANGUAGES = [
     ttsLang: "es",
     talkLabel: "MANTÉN PARA HABLAR",
     simpleLabel: "LENGUAJE SENCILLO ACTIVADO",
+    batteryLowLabel: "BATERÍA BAJA — CONÉCTALO PRONTO",
+    batteryCriticalLabel: "BATERÍA MUY BAJA — SE APAGARÁ PRONTO",
+    batteryShutdownLabel: "BATERÍA AGOTADA — APAGANDO",
   },
   {
     code: "ja",
@@ -75,6 +85,9 @@ const AVAILABLE_LANGUAGES = [
     ttsLang: "ja",
     talkLabel: "押して話す",
     simpleLabel: "やさしい言葉モード オン",
+    batteryLowLabel: "電池残量が少なくなっています — 充電してください",
+    batteryCriticalLabel: "電池残量がわずかです — まもなく電源が切れます",
+    batteryShutdownLabel: "電池切れ — 電源を切っています",
   },
   {
     code: "zh",
@@ -83,6 +96,9 @@ const AVAILABLE_LANGUAGES = [
     ttsLang: "zh",
     talkLabel: "按住说话",
     simpleLabel: "简明语言模式已开启",
+    batteryLowLabel: "电量低 — 请尽快充电",
+    batteryCriticalLabel: "电量极低 — 即将关机",
+    batteryShutdownLabel: "电量耗尽 — 正在关机",
   },
   {
     code: "ko",
@@ -91,6 +107,9 @@ const AVAILABLE_LANGUAGES = [
     ttsLang: "ko",
     talkLabel: "눌러서 말하기",
     simpleLabel: "쉬운 말 모드 켜짐",
+    batteryLowLabel: "배터리 부족 — 곧 충전하세요",
+    batteryCriticalLabel: "배터리 매우 부족 — 곧 꺼집니다",
+    batteryShutdownLabel: "배터리 방전 — 전원을 끄는 중",
   },
   {
     code: "it",
@@ -100,6 +119,9 @@ const AVAILABLE_LANGUAGES = [
     talkLabel: "TIENI PREMUTO PER PARLARE",
     listenOnlyLabel: "SOLO ASCOLTO",
     simpleLabel: "LINGUAGGIO SEMPLICE ATTIVO",
+    batteryLowLabel: "BATTERIA SCARICA — COLLEGA PRESTO IL CARICATORE",
+    batteryCriticalLabel: "BATTERIA QUASI ESAURITA — SI SPEGNERÀ A BREVE",
+    batteryShutdownLabel: "BATTERIA ESAURITA — SPEGNIMENTO IN CORSO",
   },
   {
     code: "de",
@@ -108,6 +130,9 @@ const AVAILABLE_LANGUAGES = [
     ttsLang: "de",
     talkLabel: "ZUM SPRECHEN HALTEN",
     simpleLabel: "EINFACHE SPRACHE AN",
+    batteryLowLabel: "AKKU SCHWACH — BALD AUFLADEN",
+    batteryCriticalLabel: "AKKU FAST LEER — SCHALTET SICH BALD AB",
+    batteryShutdownLabel: "AKKU LEER — WIRD AUSGESCHALTET",
   },
   {
     code: "vi",
@@ -116,8 +141,14 @@ const AVAILABLE_LANGUAGES = [
     ttsLang: "vi",
     talkLabel: "GIỮ ĐỂ NÓI",
     simpleLabel: "CHẾ ĐỘ NGÔN NGỮ ĐƠN GIẢN BẬT",
+    batteryLowLabel: "PIN YẾU — HÃY SẠC SỚM",
+    batteryCriticalLabel: "PIN RẤT YẾU — SẮP TẮT MÁY",
+    batteryShutdownLabel: "HẾT PIN — ĐANG TẮT MÁY",
   },
 ]
+
+// How long the 15 % battery notice stays up (it can also be tapped away).
+const BATTERY_LOW_NOTICE_MS = 20000
 
 // Translation system prompts. Both demand a bare {"translation": ...} object;
 // the simple variant adds a reading-level instruction to the same single pass.
@@ -132,6 +163,7 @@ function TranslatorApp({
   simpleMode = false,
   inputLocked = false,
   sttLangs = null,
+  battery = null,
 }) {
   // Mark languages the backend can't transcribe as listen-only. Until the
   // backend has answered (sttLangs null), trust the static list. Keyed on a
@@ -676,6 +708,50 @@ function TranslatorApp({
     handleRotateLanguage,
   ])
 
+  // Battery notices (handheld case). "low" shows for BATTERY_LOW_NOTICE_MS
+  // when the level first drops to 15 % on battery; "critical" stays up at 5 %
+  // and below until the charger is connected. Both re-arm once the battery
+  // is charged back up or plugged in. "shutdown" covers the screen while
+  // tools/x1200_monitor.py powers the Pi off.
+  const [batteryNotice, setBatteryNotice] = useState(null)
+  const lowNoticeArmed = useRef(true)
+  const lowNoticeUntil = useRef(0)
+  useEffect(() => {
+    if (!battery?.available || battery.stale) {
+      setBatteryNotice(null)
+      return
+    }
+    if (battery.shutting_down) {
+      setBatteryNotice("shutdown")
+      return
+    }
+    const pct = battery.percent
+    if (battery.on_ac || pct > 17) {
+      lowNoticeArmed.current = true
+      setBatteryNotice(null)
+      return
+    }
+    if (pct <= 5) {
+      setBatteryNotice("critical")
+      return
+    }
+    if (pct <= 15 && lowNoticeArmed.current) {
+      lowNoticeArmed.current = false
+      lowNoticeUntil.current = Date.now() + BATTERY_LOW_NOTICE_MS
+    }
+    // Keep the low notice up until its time is over, even if another reading
+    // arrives meanwhile (each reading re-runs this effect).
+    const remaining = lowNoticeUntil.current - Date.now()
+    if (remaining > 0) {
+      setBatteryNotice("low")
+      const t = setTimeout(() => setBatteryNotice((n) => (n === "low" ? null : n)), remaining)
+      return () => clearTimeout(t)
+    }
+    setBatteryNotice(null)
+  }, [battery])
+
+  const noticeLanguages = [AVAILABLE_LANGUAGES[lang1Index], AVAILABLE_LANGUAGES[lang2Index]]
+
   return (
     <div className="translator-envelope">
       <ResponseDrawer
@@ -707,6 +783,35 @@ function TranslatorApp({
               </span>
             )
           })}
+        </div>
+      )}
+
+      {(batteryNotice === "low" || batteryNotice === "critical") && (
+        <div
+          className={`battery-banner ${simpleMode ? "below-simple" : ""}`}
+          role="alert"
+          onClick={() => {
+            if (batteryNotice === "low") {
+              lowNoticeUntil.current = 0
+              setBatteryNotice(null)
+            }
+          }}
+        >
+          {noticeLanguages.map((l) => (
+            <span key={l.code} lang={l.code} dir={l.rtl ? "rtl" : "ltr"}>
+              {batteryNotice === "low" ? l.batteryLowLabel : l.batteryCriticalLabel}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {batteryNotice === "shutdown" && (
+        <div className="battery-shutdown-overlay" role="alert">
+          {noticeLanguages.map((l) => (
+            <div key={l.code} lang={l.code} dir={l.rtl ? "rtl" : "ltr"}>
+              {l.batteryShutdownLabel}
+            </div>
+          ))}
         </div>
       )}
 

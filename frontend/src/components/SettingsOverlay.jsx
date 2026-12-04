@@ -15,6 +15,7 @@
  */
 
 import React from "react"
+import { hasBattery, formatMinutesLeft } from "../hooks/useBattery"
 
 // Fullscreen developer settings: theme color, LLM endpoint/model/key,
 // keyboard mode, TTS toggle, visualizer density, and system volume
@@ -25,6 +26,7 @@ export default function SettingsOverlay({
   config,
   setConfig,
   onTestConnection,
+  battery = null,
 }) {
   const THEME_COLORS = [
     { name: "RED", value: "#ff4444" },
@@ -36,6 +38,7 @@ export default function SettingsOverlay({
   ];
 
   const [systemVolume, setSystemVolume] = React.useState(null);
+  const [volumeMax, setVolumeMax] = React.useState(100);
 
   React.useEffect(() => {
     if (isActive) {
@@ -45,6 +48,7 @@ export default function SettingsOverlay({
           if (data.volume !== undefined && data.volume !== null) {
             setSystemVolume(data.volume);
           }
+          if (typeof data.max === "number") setVolumeMax(data.max);
         })
         .catch((e) => console.error("Failed to fetch volume", e));
     }
@@ -96,6 +100,11 @@ export default function SettingsOverlay({
             </button>
             <span style={{ minWidth: "40px", textAlign: "center", fontWeight: "bold" }}>
               {systemVolume !== null ? `${systemVolume}%` : "--"}
+              {volumeMax < 100 && (
+                <span style={{ display: "block", fontSize: "10px", fontWeight: "normal" }}>
+                  max {volumeMax}%
+                </span>
+              )}
             </span>
             <button
               className="overlay-btn"
@@ -106,6 +115,13 @@ export default function SettingsOverlay({
             </button>
           </div>
         </div>
+
+        {hasBattery(battery) && (
+          <div className="form-group" style={{ marginBottom: "10px" }}>
+            <label>Battery</label>
+            <div>{batterySummary(battery)}</div>
+          </div>
+        )}
 
         <div className="form-group">
           <label>Theme Color</label>
@@ -226,4 +242,15 @@ export default function SettingsOverlay({
       </div>
     </div>
   )
+}
+
+// "76% · 3.92 V · on battery · about 1 h 45 min left"
+function batterySummary(b) {
+  if (b.stale) return "No recent reading (is x1200-monitor running?)"
+  const parts = [`${Math.round(b.percent)}%`]
+  if (typeof b.voltage === "number") parts.push(`${b.voltage.toFixed(2)} V`)
+  parts.push(b.on_ac ? (b.charging ? "charging" : "plugged in") : "on battery")
+  const left = formatMinutesLeft(b.minutes_left)
+  if (left) parts.push(`about ${left} left`)
+  return parts.join(" · ")
 }

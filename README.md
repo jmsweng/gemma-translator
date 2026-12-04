@@ -124,10 +124,12 @@ Warm-up can be configured with environment variables on the API server:
 - `stl/` - STL files for 3D printing the hardware case.
 - `tools/eval_stt.py` - Measures speech recognition accuracy and speed (and voice speed) on the Pi; see `docs/stt-measurements.md`.
 - `docs/stt-measurements.md` - How each language's speech models were chosen, with results and how to re-run the test.
+- `docs/case-software-plan.md` - Software plan for the handheld battery case: X1200 UPS setup and safe shutdown, reSpeaker audio, battery indicator and battery-saving features.
 - `setup.sh` - Automates Python virtual environment creation and dependency installation.
 - `download_model.sh` - Fetches the required LiteRT model.
 - `start.sh` - Multi-process launcher supporting `--prod` and development modes.
-- `deploy-pi.sh` - One-command Raspberry Pi automated deployment script.
+- `deploy-pi.sh` - One-command Raspberry Pi automated deployment script. Add `--handheld` for the battery case (X1200 UPS and reSpeaker); see `docs/case-software-plan.md`.
+- `tools/x1200_monitor.py` - Battery monitor for the handheld case: status for the UI and low-battery shutdown (run by `deploy/x1200-monitor.service`).
 - `CHANGES_FROM_UPSTREAM.md` - What this fork changes compared with the original Google repo.
 
 ## Touchscreen Controls

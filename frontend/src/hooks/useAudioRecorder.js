@@ -23,10 +23,42 @@ import { getMergedSamples, resample, blobToBase64 } from "../utils/audioHelpers"
 // ScriptProcessorNode is deprecated but used deliberately: it needs no
 // separately-served AudioWorklet module and is fine for short push-to-talk
 // clips on the kiosk's Chromium.
+// Microphones that already do echo cancellation, noise suppression and gain
+// control in hardware: the reSpeaker XVF3800 in the handheld case, and the
+// speech-recognition-channel source deploy-pi.sh --handheld makes for it
+// ("reSpeaker (speech recognition channel)"). Running Chromium's own versions
+// on top usually makes recognition worse, so they're turned off for these.
+const HARDWARE_DSP_MIC = /respeaker|xvf3800|seeed/i
+
+async function defaultMicHasHardwareDsp() {
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices()
+    const inputs = devices.filter((d) => d.kind === "audioinput")
+    // Chromium lists the system default as deviceId "default", labelled
+    // "Default - <name>". Labels are empty until mic permission is granted,
+    // which the kiosk grants up front (--use-fake-ui-for-media-stream).
+    const def = inputs.find((d) => d.deviceId === "default") || inputs[0]
+    return !!def && HARDWARE_DSP_MIC.test(def.label)
+  } catch {
+    return false
+  }
+}
+
 async function openMic() {
   if (!navigator.mediaDevices?.getUserMedia) {
     // Browsers only offer the mic on localhost or HTTPS.
     throw new Error("Microphone unavailable: HTTPS is required when accessing from remote devices")
+  }
+  if (await defaultMicHasHardwareDsp()) {
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      })
+    } catch (err) {
+      // Only fall back for constraint problems; a missing or busy mic should
+      // still reach micErrorMessage with its real cause.
+      if (err.name !== "OverconstrainedError" && err.name !== "TypeError") throw err
+    }
   }
   return navigator.mediaDevices.getUserMedia({ audio: true })
 }
