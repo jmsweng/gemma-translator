@@ -115,9 +115,9 @@ Expected runtime on two 2200 mAh cells (about 13 Wh usable) is about 2.5–3 h w
 In order of benefit for the effort:
 
 1. **Idle screen-off.** After a set time with no touch and no talk-button use (`IDLE_SCREEN_OFF_SECONDS`, e.g. 120 s, configurable in Settings), turn the screen's backlight off. Any touch wakes it, and that first touch doesn't press a button.
-   - **First, find out how the 52Pi KZ-0060's backlight is controlled** (a GPIO pin, PWM, or always on). Blanking the picture alone (e.g. X DPMS) leaves an SPI screen's backlight lit, so it saves almost nothing.
-   - If the backlight can only be switched, not dimmed, skip the dimming step and go straight to off.
-2. **Dim before off.** At half the idle time, drop the backlight to a low level, if it supports PWM.
+   - **The backlight can't be switched off from software as the screen is set up now.** The screen's driver comes from goodtft's [LCD-show](https://github.com/goodtft/LCD-show). Its 3.5" overlays (`tft35a` from `LCD35-show`, and `mhs35`) set up only the ILI9486 display (reset on GPIO 25, data/command on GPIO 24) and the ADS7846 touch controller. There's no backlight or LED pin, so the backlight is lit whenever the board has power. Blanking the picture (X DPMS, or the panel's display-off command) leaves the backlight on and saves almost nothing.
+   - Turning it off would need a hardware change: find the backlight LED's supply on the screen board, and switch it with a transistor or MOSFET from a free GPIO. Then add that GPIO to this feature. Until then, rely on auto power-off (item 3) for idle savings.
+2. **Dim before off.** Only possible after the hardware change above, and only if the transistor is driven with PWM.
 3. **Auto power-off when idle on battery.** After `IDLE_POWEROFF_MINUTES` (e.g. 20) with no use and no external power, show a 30 s "Turning off — touch to keep it on" countdown, then shut down cleanly through the same path as the low-battery shutdown. This stops a forgotten device from draining the cells.
 4. **Turn off radios that aren't used.** The kiosk runs offline, so Wi-Fi and Bluetooth can be off while on battery: `rfkill block wifi bluetooth` from the monitor service when `on_ac` is false, and unblocked again on external power. Updates and model downloads still work when plugged in. Make this a setting, `RADIOS_OFF_ON_BATTERY=1`, so it can be disabled for remote debugging.
 5. **Turn off the board LEDs.** Turn off the Pi's power and activity LEDs (`dtparam=pwr_led_trigger=none` and similar in `config.txt`). A small saving, but free.
@@ -139,6 +139,6 @@ In order of benefit for the effort:
 
 ## Open questions
 
-- How is the KZ-0060's backlight controlled? This decides how much the idle screen-off saves.
+- ~~How is the KZ-0060's backlight controlled?~~ Answered: it isn't, with the LCD-show driver (see Phase 4, item 1). Screen-off needs a hardware change first.
 - Which GPIO pin and polarity signal external power on this X1200 revision?
 - Is the reSpeaker's 4-pin PH2.0 port (the same USB audio as its USB-C port) a better cable route in the case than USB-C? It depends on whether that connector exits sideways or upward, and whether its 5 V pin powers the board.
