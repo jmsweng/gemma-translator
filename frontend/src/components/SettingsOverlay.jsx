@@ -16,6 +16,7 @@
 
 import React from "react"
 import { hasBattery, formatMinutesLeft } from "../hooks/useBattery"
+import PressButton from "./PressButton"
 
 // Fullscreen developer settings: theme color, LLM endpoint/model/key,
 // keyboard mode, TTS toggle, visualizer density, and system volume
@@ -29,6 +30,10 @@ export default function SettingsOverlay({
   battery = null,
   backlightAvailable = false,
   powerDefaults = null,
+  volume = null,
+  volumeMax = 100,
+  onVolumeChange = () => {},
+  onRefreshVolume = () => {},
 }) {
   const THEME_COLORS = [
     { name: "RED", value: "#ff4444" },
@@ -39,22 +44,19 @@ export default function SettingsOverlay({
     { name: "ORANGE", value: "#ffa500" },
   ];
 
-  const [systemVolume, setSystemVolume] = React.useState(null);
-  const [volumeMax, setVolumeMax] = React.useState(100);
+  const [testState, setTestState] = React.useState({ status: "idle", message: "" });
 
   React.useEffect(() => {
     if (isActive) {
-      fetch('/api/volume')
-        .then((res) => res.json())
-        .then((data) => {
-          if (data.volume !== undefined && data.volume !== null) {
-            setSystemVolume(data.volume);
-          }
-          if (typeof data.max === "number") setVolumeMax(data.max);
-        })
-        .catch((e) => console.error("Failed to fetch volume", e));
+      onRefreshVolume();
+    } else {
+      setTestState({ status: "idle", message: "" });
     }
-  }, [isActive]);
+  }, [isActive, onRefreshVolume]);
+
+  React.useEffect(() => {
+    setTestState({ status: "idle", message: "" });
+  }, [config.endpointUrl, config.apiKey]);
 
   if (!isActive) return null
 
@@ -62,21 +64,18 @@ export default function SettingsOverlay({
     setConfig((prev) => ({ ...prev, [key]: value }))
   }
 
-  const handleVolumeChange = async (action) => {
-    try {
-      const res = await fetch('/api/volume', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action })
+  const handleTestConnection = async () => {
+    setTestState({ status: "testing", message: "Testing..." });
+    const res = await onTestConnection();
+    if (res?.ok) {
+      setTestState({ status: "ok", message: "Connected — endpoint reachable" });
+    } else {
+      setTestState({
+        status: "error",
+        message: `Failed: ${res?.error || "Connection failed"}`,
       });
-      const data = await res.json();
-      if (data.volume !== undefined && data.volume !== null) {
-        setSystemVolume(data.volume);
-      }
-    } catch (e) {
-      console.error('Failed to change volume:', e);
     }
-  }
+  };
 
   return (
     <div
@@ -85,36 +84,36 @@ export default function SettingsOverlay({
     >
       <header className="overlay-header">
         <h2>Developer Settings</h2>
-        <button className="overlay-close-btn" onClick={onClose}>
+        <PressButton className="overlay-close-btn" onClick={onClose} aria-label="Close settings">
           ✕
-        </button>
+        </PressButton>
       </header>
       <div className="overlay-body">
         <div className="form-group" style={{ marginBottom: "10px" }}>
           <label>System Volume</label>
           <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-            <button
+            <PressButton
               className="overlay-btn"
               style={{ flex: 1 }}
-              onClick={() => handleVolumeChange('down')}
+              onClick={() => onVolumeChange('down')}
             >
               -
-            </button>
+            </PressButton>
             <span style={{ minWidth: "40px", textAlign: "center", fontWeight: "bold" }}>
-              {systemVolume !== null ? `${systemVolume}%` : "--"}
+              {volume !== null ? `${volume}%` : "--"}
               {volumeMax < 100 && (
                 <span style={{ display: "block", fontSize: "10px", fontWeight: "normal" }}>
                   max {volumeMax}%
                 </span>
               )}
             </span>
-            <button
+            <PressButton
               className="overlay-btn"
               style={{ flex: 1 }}
-              onClick={() => handleVolumeChange('up')}
+              onClick={() => onVolumeChange('up')}
             >
               +
-            </button>
+            </PressButton>
           </div>
         </div>
 
@@ -227,10 +226,23 @@ export default function SettingsOverlay({
               value={config.endpointUrl}
               onChange={(e) => handleChange("endpointUrl", e.target.value)}
             />
-            <button className="overlay-btn btn-sm" onClick={onTestConnection}>
-              Test
-            </button>
+            <PressButton
+              className="overlay-btn btn-sm"
+              onClick={handleTestConnection}
+              disabled={testState.status === "testing"}
+            >
+              {testState.status === "testing" ? "Testing..." : testState.status === "ok" ? "OK" : "Test"}
+            </PressButton>
           </div>
+          {testState.status !== "idle" && (
+            <div
+              className={`endpoint-test-status ${testState.status}`}
+              role="status"
+              aria-live="polite"
+            >
+              {testState.message}
+            </div>
+          )}
         </div>
 
         <div className="form-group">

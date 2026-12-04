@@ -89,10 +89,41 @@ body {
   z-index: 10;
 }
 
+.volume-wrap-left {
+  position: absolute;
+  left: 4px;
+  top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  z-index: 1000;
+}
+
+.volume-btn {
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.volume-btn:disabled {
+  opacity: 0.35;
+}
+
+.volume-readout {
+  min-width: 34px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--red-bright);
+  pointer-events: none;
+}
+
 .config-wrap-right {
   position: absolute;
-  right: 0;
-  top: 0;
+  right: 4px;
+  top: 2px;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -136,11 +167,18 @@ body {
   color: var(--red-bright);
   font-size: 14px;
   cursor: pointer;
+  height: 26px;
   padding: 2px 6px;
   border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.config-toggle-btn:active {
+.config-toggle-btn:active,
+.config-toggle-btn.pressed {
   background: var(--red-bright);
   color: var(--bg-black);
 }
@@ -620,7 +658,17 @@ body {
   border: none;
   color: var(--red-bright);
   font-size: 18px;
+  padding: 2px 6px;
+  border-radius: 2px;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.overlay-close-btn:active,
+.overlay-close-btn.pressed {
+  background: var(--red-bright);
+  color: var(--bg-black);
 }
 
 .overlay-body {
@@ -682,11 +730,29 @@ body {
   padding: 4px 8px;
   border-radius: 2px;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.overlay-btn:active {
+.overlay-btn:active,
+.overlay-btn.pressed {
   background: var(--red-bright);
   color: var(--bg-black);
+}
+
+.endpoint-test-status {
+  font-size: 11px;
+  font-weight: 700;
+  margin-top: 3px;
+  color: var(--red-bright);
+}
+
+.endpoint-test-status.error {
+  background: var(--red-bright);
+  color: var(--bg-black);
+  padding: 1px 5px;
+  border-radius: 2px;
+  align-self: flex-start;
 }
 
 .form-row-checkboxes {
@@ -1154,13 +1220,12 @@ body {
   }
 }
 
-/* Language swap: compact strip at the top; never blocks taps. */
+/* Language swap: compact strip below the top controls; never blocks taps. */
 .warmup-swap {
-  /* Left-anchored so it clears the simple-mode / settings buttons top-right. */
   position: absolute;
-  top: 4px;
+  top: 34px;
   left: 6px;
-  right: 136px;
+  right: 6px;
   z-index: 950;
   background: var(--bg-black);
   color: var(--red-bright);
@@ -1228,7 +1293,7 @@ body {
 .simple-mode-banner {
   position: absolute;
   top: 3px;
-  left: 6px;
+  left: 108px;
   right: 136px;
   z-index: 600;
   background: var(--red-bright);
@@ -1298,13 +1363,13 @@ body {
   right: 190px;
 }
 
-/* Low-battery notice: same look and place as the simple-mode banner, one
-   line per lane in that lane's language; drops below it when both show. */
+/* Low-battery notice: sits below the top bar so it never collides with
+   the top-left volume controls or top-right battery/settings buttons. */
 .battery-banner {
   position: absolute;
-  top: 3px;
+  top: 34px;
   left: 6px;
-  right: 136px;
+  right: 6px;
   z-index: 610;
   background: var(--red-bright);
   color: var(--bg-black);
@@ -1318,7 +1383,7 @@ body {
 }
 
 .app-container.has-battery .battery-banner {
-  right: 190px;
+  right: 6px;
 }
 
 .battery-banner.below-simple {

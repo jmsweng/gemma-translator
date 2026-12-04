@@ -21,7 +21,9 @@ import WarmupOverlay from "./components/WarmupOverlay"
 import { useWarmup } from "./hooks/useWarmup"
 import { useBattery, hasBattery } from "./hooks/useBattery"
 import { useIdlePower } from "./hooks/useIdlePower"
+import { useVolume } from "./hooks/useVolume"
 import BatteryIndicator from "./components/BatteryIndicator"
+import PressButton from "./components/PressButton"
 import { testConnectionAPI } from "./utils/api"
 
 // App shell: owns the global config (keyboardMode and themeColor persist in
@@ -63,6 +65,7 @@ function App() {
   const [simpleMode, setSimpleMode] = useState(false)
   // Battery status (handheld case only; { available: false } elsewhere).
   const battery = useBattery()
+  const { volume, volumeMax, changeVolume, refresh: refreshVolume } = useVolume(warmup.reachable)
   const [translatorBusy, setTranslatorBusy] = useState(false)
   const idlePower = useIdlePower({
     battery,
@@ -78,8 +81,9 @@ function App() {
         config.useProxy,
         config.apiKey,
       )
+      return { ok: true }
     } catch (err) {
-      // Ignored: API test failure
+      return { ok: false, error: err?.message || "Connection failed" }
     }
   }
 
@@ -116,9 +120,35 @@ function App() {
 
   return (
     <div className={`app-container ${hasBattery(battery) ? "has-battery" : ""}`}>
+      {volume !== null && (
+        <div className="volume-wrap-left">
+          <PressButton
+            className="config-toggle-btn volume-btn"
+            onClick={() => changeVolume("down")}
+            disabled={volume <= 0}
+            aria-label="Volume down"
+            title="Volume down"
+          >
+            −
+          </PressButton>
+          <span className="volume-readout" aria-label={`Volume ${volume}%`}>
+            {volume}%
+          </span>
+          <PressButton
+            className="config-toggle-btn volume-btn"
+            onClick={() => changeVolume("up")}
+            disabled={volume >= volumeMax}
+            aria-label="Volume up"
+            title="Volume up"
+          >
+            +
+          </PressButton>
+        </div>
+      )}
+
       <div className="config-wrap-right" style={{ opacity: 1 }}>
         <BatteryIndicator battery={battery} />
-        <button
+        <PressButton
           className={`config-toggle-btn config-toggle-btn-wide ${
             simpleMode ? "active" : ""
           }`}
@@ -146,14 +176,28 @@ function App() {
             <circle cx="12.5" cy="11.5" r="1.1" fill="currentColor" stroke="none" />
             <circle cx="16.2" cy="11.5" r="1.1" fill="currentColor" stroke="none" />
           </svg>
-        </button>
-        <button
+        </PressButton>
+        <PressButton
           className="config-toggle-btn"
           onClick={() => setIsSettingsOpen(true)}
           title="Settings"
+          aria-label="Settings"
         >
-          ⚙️
-        </button>
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </PressButton>
       </div>
 
       <div style={{ height: '100%' }}>
@@ -178,6 +222,10 @@ function App() {
         battery={battery}
         backlightAvailable={idlePower.available}
         powerDefaults={idlePower.defaults}
+        volume={volume}
+        volumeMax={volumeMax}
+        onVolumeChange={changeVolume}
+        onRefreshVolume={refreshVolume}
       />
 
       <WarmupOverlay {...warmup} />
