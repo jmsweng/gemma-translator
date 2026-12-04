@@ -45,6 +45,7 @@ export default function ResponseDrawer({
   // was misheard.
   canCancel = false,
   onCancel = () => {},
+  processingStage = null,
 }) {
   // Determine if we have any data to show (or if the drawer was explicitly activated)
   const hasData = isActive || transcriptionSource !== ""
@@ -66,6 +67,9 @@ export default function ResponseDrawer({
 
   const sourceSide = sourceLane === 2 ? "right" : "left"
   const targetSide = sourceLane === 2 ? "left" : "right"
+  const sourceWorking = processingStage === "transcribing"
+  const targetWorking =
+    processingStage === "translating" || processingStage === "checking"
 
   return (
     <div
@@ -87,13 +91,18 @@ export default function ResponseDrawer({
         ) : (
           <>
             <div className={`chat-row chat-row-${sourceSide}`}>
-              <div className={`chat-bubble bubble-${sourceSide}`}>
+              <div className={`chat-bubble bubble-${sourceSide}${sourceWorking ? " bubble-working" : ""}`}>
                 <div className="bubble-label">
                   {transcriptionSource || "LANG 1"}
                 </div>
                 <div className="bubble-text">
                   {transcriptionText || "— listening —"}
                 </div>
+                {sourceWorking && (
+                  <div className="working-bar" aria-hidden="true">
+                    <div className="working-bar-fill" />
+                  </div>
+                )}
               </div>
               {awaitingApproval || isApproved ? (
                 <button
@@ -148,7 +157,7 @@ export default function ResponseDrawer({
             </div>
             <div className={`chat-row chat-row-${targetSide}`}>
               <div
-                className={`chat-bubble bubble-${targetSide} bubble-translation`}
+                className={`chat-bubble bubble-${targetSide} bubble-translation${targetWorking ? " bubble-working" : ""}`}
               >
                 <div className="bubble-label">
                   {translationTarget || "LANG 2"}
@@ -156,6 +165,11 @@ export default function ResponseDrawer({
                 <div className="bubble-text">
                   {translationText || "— waiting —"}
                 </div>
+                {targetWorking && (
+                  <div className="working-bar" aria-hidden="true">
+                    <div className="working-bar-fill" />
+                  </div>
+                )}
               </div>
             </div>
             <div className="chat-meta">{metaText}</div>

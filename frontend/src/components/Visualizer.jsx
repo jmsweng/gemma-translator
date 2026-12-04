@@ -19,11 +19,18 @@ import React, { useEffect, useRef } from "react"
 // Dual-canvas frequency-bar visualizer sitting between the lanes and the
 // result drawer. While recording, the active person's canvas animates from
 // the shared AnalyserNode; the inactive one shows a flat baseline.
+const STAGE_LABELS = {
+  transcribing: "TRANSCRIBING...",
+  translating: "TRANSLATING...",
+  checking: "CHECKING...",
+}
+
 export default function Visualizer({
   activePerson,
   isRecording,
   analyser,
   barsCount,
+  processingStage = null,
 }) {
   const canvas1Ref = useRef(null)
   const canvas2Ref = useRef(null)
@@ -141,6 +148,14 @@ export default function Visualizer({
           style={{ display: "block", width: "100%" }}
         ></canvas>
       </div>
+      {!isRecording && processingStage && (
+        <div className="visualizer-working" role="status" aria-live="polite">
+          <div className="visualizer-sweep" aria-hidden="true" />
+          <span className="visualizer-status-pill">
+            {STAGE_LABELS[processingStage] || "WORKING..."}
+          </span>
+        </div>
+      )}
     </section>
   )
 }

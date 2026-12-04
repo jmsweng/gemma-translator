@@ -449,6 +449,82 @@ body {
   color: var(--red-bright);
 }
 
+/* Indeterminate transcribing/translating indicator in Visualizer + active bubble */
+.visualizer-working {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.visualizer-sweep {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 28%;
+  background: var(--red-bright);
+  opacity: 0.22;
+  animation: visualizer-sweep 1.3s ease-in-out infinite alternate;
+}
+
+@keyframes visualizer-sweep {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.visualizer-status-pill {
+  position: relative;
+  z-index: 1;
+  background: var(--red-bright);
+  color: var(--bg-black);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 2px 8px;
+  border-radius: 2px;
+}
+
+.working-bar {
+  height: 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 1px;
+  overflow: hidden;
+  margin-top: 4px;
+  background: var(--bg-black);
+}
+
+.working-bar-fill {
+  height: 100%;
+  width: 35%;
+  background: var(--red-bright);
+  animation: working-sweep 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes working-sweep {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(190%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .visualizer-sweep,
+  .working-bar-fill {
+    animation: none;
+    width: 100%;
+  }
+}
+
 /* Chat Panel (fills remaining space below visualizer) */
 .response-drawer {
   flex: 1 1 0;

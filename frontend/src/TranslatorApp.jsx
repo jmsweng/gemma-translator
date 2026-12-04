@@ -236,15 +236,15 @@ function TranslatorApp({
   // touch the screen or start speaking when its pending requests come back.
   const [canCancel, setCanCancel] = useState(false)
   const jobRef = useRef(null)
-  const [isProcessing, setIsProcessing] = useState(false)
+  const [processingStage, setProcessingStage] = useState(null)
   const [isSpeaking, setIsSpeaking] = useState(false)
 
   const { isRecording, startRecording, stopRecording, analyser, micError } =
     useAudioRecorder()
 
   useEffect(() => {
-    onBusyChange?.(isRecording || isProcessing || isSpeaking)
-  }, [isRecording, isProcessing, isSpeaking, onBusyChange])
+    onBusyChange?.(isRecording || processingStage !== null || isSpeaking)
+  }, [isRecording, processingStage, isSpeaking, onBusyChange])
 
   // Pre-load models for the current lane pair. Debounced so rotating through
   // the language revolver only loads where the user stops.
@@ -480,11 +480,10 @@ function TranslatorApp({
     const finished = () => {
       if (jobRef.current === job) {
         setCanCancel(false)
-        setIsProcessing(false)
       }
     }
     setCanCancel(false)
-    setIsProcessing(true)
+    setProcessingStage("transcribing")
 
     setIsDrawerOpen(true)
     setSourceLane(lane)
@@ -512,7 +511,7 @@ function TranslatorApp({
     } catch (err) {
       if (!live()) return
       console.error(err)
-      setIsProcessing(false)
+      setProcessingStage(null)
       setTranscriptionData((prev) => ({
         ...prev,
         text: "(Transcription failed)",
@@ -525,13 +524,14 @@ function TranslatorApp({
     setTranscriptionData((prev) => ({ ...prev, text: transcribedText }))
 
     if (!transcribedText.trim()) {
-      setIsProcessing(false)
+      setProcessingStage(null)
       setTranslationData((prev) => ({ ...prev, text: "(No speech detected)" }))
       return
     }
 
     // The speaker can now read what was heard, and cancel if it's wrong.
     setCanCancel(true)
+    setProcessingStage("translating")
 
     // 2. Translation. Simple mode folds the plain-language instruction into
     // this same pass, so there is no extra round trip.
@@ -549,6 +549,7 @@ function TranslatorApp({
 
       // Plain mode: show it and speak it straight away.
       if (!simpleMode) {
+        setProcessingStage(null)
         setTranslationData((prev) => ({ ...prev, text: result.translation }))
         setMetaText(`Duration: ${result.duration}s | Tokens: ${result.tokens}`)
         if (config.enableTts) {
@@ -564,6 +565,7 @@ function TranslatorApp({
       // drop or distort anything. Reuses the plain prompt with the languages
       // reversed — the check is worthless if the return leg is simplified
       // too, since that could paper over the very loss being looked for.
+      setProcessingStage("checking")
       setTranslationData((prev) => ({
         ...prev,
         text: "— checking translation —",
@@ -602,9 +604,10 @@ function TranslatorApp({
       }))
       setPendingTranslation({ text: result.translation, ttsLang: dst.ttsLang })
       setAwaitingApproval(true)
-      setIsProcessing(false)
+      setProcessingStage(null)
     } catch (err) {
       if (!live()) return
+      setProcessingStage(null)
       finished()
       console.error(err)
       setTranslationData((prev) => ({ ...prev, text: `Error: ${err.message}` }))
@@ -619,7 +622,7 @@ function TranslatorApp({
     job.cancelled = true
     job.controller.abort()
     stopSpeaking()
-    setIsProcessing(false)
+    setProcessingStage(null)
     setCanCancel(false)
     setAwaitingApproval(false)
     setIsApproved(false)
@@ -795,6 +798,7 @@ function TranslatorApp({
         onApprove={handleApproveRoundTrip}
         canCancel={canCancel}
         onCancel={handleCancel}
+        processingStage={processingStage}
       />
 
       {/* Simple-language mode banner: one line per lane, each in that lane's
@@ -906,6 +910,7 @@ function TranslatorApp({
           isRecording={isRecording}
           analyser={analyser}
           barsCount={parseInt(config.visualizerBars, 10)}
+          processingStage={processingStage}
         />
       </main>
 
