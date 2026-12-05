@@ -294,10 +294,26 @@ function TranslatorApp({
   // Currently-playing TTS audio element (chunked playback chain)
   const onlineAudioPlayerRef = useRef(null)
 
-  // Language Lanes State
-  const [lang1Index, setLang1Index] = useState(0)
-  const [lang2Index, setLang2Index] = useState(1)
+  // Language Lanes State (persisted across restarts in localStorage).
+  const [lang1Index, setLang1Index] = useState(() => {
+    const saved = localStorage.getItem("lang1Code")
+    const idx = saved ? AVAILABLE_LANGUAGES.findIndex((l) => l.code === saved) : -1
+    return idx >= 0 ? idx : 0
+  })
+  const [lang2Index, setLang2Index] = useState(() => {
+    const saved1 = localStorage.getItem("lang1Code")
+    const idx1 = saved1 ? AVAILABLE_LANGUAGES.findIndex((l) => l.code === saved1) : 0
+    const saved2 = localStorage.getItem("lang2Code")
+    const idx2 = saved2 ? AVAILABLE_LANGUAGES.findIndex((l) => l.code === saved2) : -1
+    if (idx2 >= 0 && idx2 !== (idx1 >= 0 ? idx1 : 0)) return idx2
+    return (idx1 >= 0 ? idx1 : 0) === 1 ? 0 : 1
+  })
   const [activeLaneRecording, setActiveLaneRecording] = useState(null) // 1 or 2
+
+  useEffect(() => {
+    localStorage.setItem("lang1Code", AVAILABLE_LANGUAGES[lang1Index].code)
+    localStorage.setItem("lang2Code", AVAILABLE_LANGUAGES[lang2Index].code)
+  }, [lang1Index, lang2Index])
 
   // Round-trip confirmation (simple mode). The simplified translation is held
   // back until the speaker confirms the back-translation reads correctly, so
@@ -320,6 +336,13 @@ function TranslatorApp({
 
   const { isRecording, startRecording, stopRecording, analyser, micError } =
     useAudioRecorder()
+
+  const blip = useCallback(
+    (kind) => {
+      if (config.enableBlips !== false) playBlip(kind)
+    },
+    [config.enableBlips],
+  )
 
   useEffect(() => {
     if (!isRecording) {
@@ -488,7 +511,7 @@ function TranslatorApp({
       if (isRecording) return
       const N = AVAILABLE_LANGUAGES.length
 
-      playBlip("language")
+      blip("language")
 
       if (lane === 1) {
         let ni = (lang1Index + direction + N) % N
@@ -508,7 +531,7 @@ function TranslatorApp({
   const handleSelectLanguage = useCallback(
     (lane, index) => {
       if (isRecording) return
-      playBlip("language")
+      blip("language")
       if (lane === 1) {
         if (index === lang2Index) setLang2Index(lang1Index)
         setLang1Index(index)
@@ -529,7 +552,7 @@ function TranslatorApp({
       if (config.touchLanguageMode === "cycle") {
         handleRotateLanguage(lane, 1)
       } else {
-        playBlip("speaker")
+        blip("speaker")
         setPickerLane(lane)
       }
     },
@@ -548,11 +571,11 @@ function TranslatorApp({
       stopSpeaking()
 
       setActivePerson((prev) => {
-        if (prev !== lane) playBlip("speaker")
+        if (prev !== lane) blip("speaker")
         return lane
       })
       setActiveLaneRecording(lane)
-      playBlip("ping")
+      blip("ping")
 
       const ok = await startRecording()
       if (!ok) {
@@ -759,8 +782,8 @@ function TranslatorApp({
       text: job.src?.cancelledLabel || "— cancelled —",
     }))
     setMetaText("")
-    playBlip("speaker")
-  }, [stopSpeaking])
+    blip("speaker")
+  }, [stopSpeaking, blip])
   const handleCancelRef = useRef(handleCancel)
   handleCancelRef.current = handleCancel
 
@@ -774,7 +797,7 @@ function TranslatorApp({
       text: pendingTranslation.text,
       ttsLang: pendingTranslation.ttsLang,
     })
-    playBlip("speaker")
+    blip("speaker")
     const job = jobRef.current
     const finished = () => {
       if (jobRef.current === job) setCanCancel(false)
@@ -794,9 +817,9 @@ function TranslatorApp({
     if (!replayableTranslation || isRecording || processingStage !== null || !config.enableTts) {
       return
     }
-    playBlip("speaker")
+    blip("speaker")
     playTTS(replayableTranslation.text, replayableTranslation.ttsLang)
-  }, [replayableTranslation, isRecording, processingStage, config.enableTts, playTTS])
+  }, [replayableTranslation, isRecording, processingStage, config.enableTts, playTTS, blip])
 
   // Push-to-talk keyboard control (two modes, see README):
   // landscape = one "active person" driven by Space/Z/arrows;
@@ -819,7 +842,7 @@ function TranslatorApp({
         if (key === " " || e.key === "Spacebar") {
           e.preventDefault()
           if (!isRecording) {
-            playBlip("speaker")
+            blip("speaker")
             setActivePerson((p) => (p === 1 ? 2 : 1))
           }
         } else if (key === "z") {

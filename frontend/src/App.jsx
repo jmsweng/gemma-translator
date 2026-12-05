@@ -39,10 +39,15 @@ function App() {
     touchLanguageMode: localStorage.getItem("touchLanguageMode") || "picker",
     useProxy: true,
     enableTts: true,
+    enableBlips: localStorage.getItem("enableBlips") !== "false",
     visualizerBars: 16,
     systemPrompt: "Translator mode",
     promptMode: localStorage.getItem("promptMode") || "fast",
     themeColor: localStorage.getItem("themeColor") || "#ffa500",
+    screenBrightness: (() => {
+      const v = Number(localStorage.getItem("screenBrightness"))
+      return Number.isFinite(v) && v >= 20 && v <= 100 ? v : 100
+    })(),
     idleScreenOffSeconds: (() => {
       const v = localStorage.getItem("idleScreenOffSeconds")
       return v !== null && v !== "" ? Number(v) : null
@@ -73,6 +78,7 @@ function App() {
     busy: bootLocked || translatorBusy,
     idleScreenOffSeconds: config.idleScreenOffSeconds,
     idlePoweroffMinutes: config.idlePoweroffMinutes,
+    activeBrightness: config.screenBrightness,
   })
 
   const testConnection = async () => {
@@ -103,6 +109,14 @@ function App() {
   useEffect(() => {
     localStorage.setItem("promptMode", config.promptMode)
   }, [config.promptMode])
+
+  useEffect(() => {
+    localStorage.setItem("enableBlips", String(config.enableBlips))
+  }, [config.enableBlips])
+
+  useEffect(() => {
+    localStorage.setItem("screenBrightness", String(config.screenBrightness))
+  }, [config.screenBrightness])
 
   useEffect(() => {
     if (config.themeColor) {

@@ -121,10 +121,15 @@ if [ -n "$RESPEAKER_CARD" ] && command -v amixer &> /dev/null; then
     amixer -c "$RESPEAKER_CARD" sset 'PCM',1 100% >/dev/null 2>&1 || true
 fi
 
-# Set the system volume (VOLUME_DEFAULT, never above VOLUME_MAX)
-echo "[start.sh] Setting system volume to ${VOLUME_DEFAULT} (max ${VOLUME_MAX})..."
-wpctl set-volume -l "$VOLUME_MAX" @DEFAULT_AUDIO_SINK@ "$VOLUME_DEFAULT" \
-    || amixer sset Master "$(awk -v v="$VOLUME_DEFAULT" -v m="$VOLUME_MAX" 'BEGIN { if (v > m) v = m; printf "%d%%", v * 100 }')" 2>/dev/null \
+# Set the system volume (saved backend/.volume or VOLUME_DEFAULT, capped at VOLUME_MAX)
+SAVED_VOLUME=""
+if [ -f "${PROJECT_DIR}/backend/.volume" ]; then
+    SAVED_VOLUME="$(tr -d ' \t\r\n' < "${PROJECT_DIR}/backend/.volume")"
+fi
+START_VOLUME="$(awk -v s="$SAVED_VOLUME" -v d="$VOLUME_DEFAULT" -v m="$VOLUME_MAX" 'BEGIN { v = (s ~ /^[0-9]+(\.[0-9]+)?$/ ? s + 0 : d + 0); if (v < 0) v = 0; if (v > m) v = m; printf "%.2f", v }')"
+echo "[start.sh] Setting system volume to ${START_VOLUME} (max ${VOLUME_MAX})..."
+wpctl set-volume -l "$VOLUME_MAX" @DEFAULT_AUDIO_SINK@ "$START_VOLUME" \
+    || amixer sset Master "$(awk -v v="$START_VOLUME" 'BEGIN { printf "%d%%", v * 100 }')" 2>/dev/null \
     || true
 
 # Start litert-lm in background

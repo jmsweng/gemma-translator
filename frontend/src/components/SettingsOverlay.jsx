@@ -45,14 +45,37 @@ export default function SettingsOverlay({
   ];
 
   const [testState, setTestState] = React.useState({ status: "idle", message: "" });
+  const [showAdvanced, setShowAdvanced] = React.useState(false);
+  const [systemInfo, setSystemInfo] = React.useState(null);
+  const [confirmAction, setConfirmAction] = React.useState(null);
+  const [powerStatus, setPowerStatus] = React.useState("");
+
+  const fetchSystemInfo = React.useCallback(() => {
+    fetch("/api/system", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) setSystemInfo(data);
+      })
+      .catch(() => {});
+  }, []);
 
   React.useEffect(() => {
     if (isActive) {
       onRefreshVolume();
+      fetchSystemInfo();
     } else {
       setTestState({ status: "idle", message: "" });
+      setShowAdvanced(false);
+      setConfirmAction(null);
+      setPowerStatus("");
     }
-  }, [isActive, onRefreshVolume]);
+  }, [isActive, onRefreshVolume, fetchSystemInfo]);
+
+  React.useEffect(() => {
+    if (!confirmAction) return;
+    const t = setTimeout(() => setConfirmAction(null), 5000);
+    return () => clearTimeout(t);
+  }, [confirmAction]);
 
   React.useEffect(() => {
     setTestState({ status: "idle", message: "" });
@@ -63,6 +86,43 @@ export default function SettingsOverlay({
   const handleChange = (key, value) => {
     setConfig((prev) => ({ ...prev, [key]: value }))
   }
+
+  const handleKeepRadiosToggle = async (keepOn) => {
+    try {
+      const res = await fetch("/api/system", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keep_radios_on: keepOn }),
+      });
+      if (res.ok) {
+        setSystemInfo(await res.json());
+        setTimeout(fetchSystemInfo, 1200);
+      }
+    } catch {
+      // Ignore transient errors.
+    }
+  };
+
+  const handlePowerAction = async (action) => {
+    if (confirmAction !== action) {
+      setConfirmAction(action);
+      return;
+    }
+    setConfirmAction(null);
+    setPowerStatus(action === "reboot" ? "Rebooting..." : "Shutting down...");
+    try {
+      const res = await fetch("/api/poweroff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, reason: "manual" }),
+      });
+      if (!res.ok) {
+        setPowerStatus("Request failed (is x1200-monitor running?)");
+      }
+    } catch {
+      setPowerStatus("Request failed");
+    }
+  };
 
   const handleTestConnection = async () => {
     setTestState({ status: "testing", message: "Testing..." });
@@ -83,13 +143,13 @@ export default function SettingsOverlay({
       style={{ display: isActive ? "flex" : "none" }}
     >
       <header className="overlay-header">
-        <h2>Developer Settings</h2>
+        <h2>Settings</h2>
         <PressButton className="overlay-close-btn" onClick={onClose} aria-label="Close settings">
           ✕
         </PressButton>
       </header>
       <div className="overlay-body">
-        <div className="form-group" style={{ marginBottom: "10px" }}>
+        <div className="form-group" style={{ marginBottom: "6px" }}>
           <label>System Volume</label>
           <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
             <PressButton
@@ -117,8 +177,26 @@ export default function SettingsOverlay({
           </div>
         </div>
 
+        {backlightAvailable && (
+          <div className="form-group">
+            <label>Screen Brightness</label>
+            <div className="brightness-row">
+              {[40, 60, 80, 100].map((lvl) => (
+                <PressButton
+                  key={lvl}
+                  className={`overlay-btn${config.screenBrightness === lvl ? " active" : ""}`}
+                  style={{ flex: 1 }}
+                  onClick={() => handleChange("screenBrightness", lvl)}
+                >
+                  {lvl}%
+                </PressButton>
+              ))}
+            </div>
+          </div>
+        )}
+
         {hasBattery(battery) && (
-          <div className="form-group" style={{ marginBottom: "10px" }}>
+          <div className="form-group">
             <label>Battery</label>
             <div>{batterySummary(battery)}</div>
           </div>
@@ -218,99 +296,6 @@ export default function SettingsOverlay({
           </div>
         </div>
 
-        <div className="form-group">
-          <label>API Endpoint</label>
-          <div className="input-inline">
-            <input
-              type="text"
-              value={config.endpointUrl}
-              onChange={(e) => handleChange("endpointUrl", e.target.value)}
-            />
-            <PressButton
-              className="overlay-btn btn-sm"
-              onClick={handleTestConnection}
-              disabled={testState.status === "testing"}
-            >
-              {testState.status === "testing" ? "Testing..." : testState.status === "ok" ? "OK" : "Test"}
-            </PressButton>
-          </div>
-          {testState.status !== "idle" && (
-            <div
-              className={`endpoint-test-status ${testState.status}`}
-              role="status"
-              aria-live="polite"
-            >
-              {testState.message}
-            </div>
-          )}
-        </div>
-
-        <div className="form-group">
-          <label>Model Name</label>
-          <input
-            type="text"
-            value={config.modelName}
-            onChange={(e) => handleChange("modelName", e.target.value)}
-            list="model-suggestions"
-          />
-          <datalist id="model-suggestions">
-            <option value="gemma4-e2b"></option>
-            <option value="gemma-4-2b"></option>
-          </datalist>
-        </div>
-
-        <div className="form-group">
-          <label>API Key</label>
-          <input
-            type="password"
-            placeholder="Optional api key"
-            value={config.apiKey}
-            onChange={(e) => handleChange("apiKey", e.target.value)}
-          />
-        </div>
-
-        <div className="form-group">
-          <label>Touch Language Mode</label>
-          <select
-            value={config.touchLanguageMode}
-            onChange={(e) => handleChange("touchLanguageMode", e.target.value)}
-          >
-            <option value="picker">Picker — tap opens a language list</option>
-            <option value="cycle">Cycle — tap advances to the next</option>
-          </select>
-        </div>
-
-        <div className="form-group">
-          <label>Keyboard Mode</label>
-          <select
-            value={config.keyboardMode}
-            onChange={(e) => handleChange("keyboardMode", e.target.value)}
-          >
-            <option value="landscape">
-              Landscape — active person (Space / Z / ← →)
-            </option>
-            <option value="vertical">
-              Vertical — two-hand (Z / X / ← → / − +)
-            </option>
-          </select>
-        </div>
-
-        <div className="form-group">
-          <label>Translation Prompt</label>
-          <select
-            value={config.promptMode || "fast"}
-            onChange={(e) => handleChange("promptMode", e.target.value)}
-          >
-            <option value="fast">Fast prompt — plain text (default)</option>
-            <option value="slow">Slow prompt — JSON wrapper</option>
-          </select>
-          {config.promptMode === "slow" && (
-            <div className="prompt-mode-warning" role="alert">
-              Warning: Slow prompt is slower and less accurate on this model (and may fail to translate in simple-language mode).
-            </div>
-          )}
-        </div>
-
         <div className="form-row-checkboxes">
           <label className="checkbox-container">
             <input
@@ -320,26 +305,192 @@ export default function SettingsOverlay({
             />
             <span className="checkbox-label">Enable Speech Output</span>
           </label>
+          <label className="checkbox-container">
+            <input
+              type="checkbox"
+              checked={config.enableBlips !== false}
+              onChange={(e) => handleChange("enableBlips", e.target.checked)}
+            />
+            <span className="checkbox-label">Enable UI Sound Effects</span>
+          </label>
         </div>
 
-        <div className="form-group">
-          <label>Visualizer</label>
-          <div className="slider-row">
-            <div className="slider-group">
-              <label>
-                Bars: <span>{config.visualizerBars}</span>
+        {systemInfo && (
+          <div className="form-group">
+            <label>Network</label>
+            <div className="network-summary">
+              {systemInfo.ips?.length ? `IP: ${systemInfo.ips.join(", ")}` : "Offline (no IP)"}
+              {systemInfo.wifi_blocked !== null &&
+                ` · Wi-Fi ${systemInfo.wifi_blocked ? "blocked" : "on"}`}
+            </div>
+            {hasBattery(battery) && systemInfo.radios_off_on_battery && (
+              <label className="checkbox-container" style={{ marginTop: "4px" }}>
+                <input
+                  type="checkbox"
+                  checked={!!systemInfo.keep_radios_on}
+                  onChange={(e) => handleKeepRadiosToggle(e.target.checked)}
+                />
+                <span className="checkbox-label">Keep Wi-Fi/BT on while on battery</span>
               </label>
+            )}
+          </div>
+        )}
+
+        <div className="form-group">
+          <label>Device</label>
+          <div className="device-actions-row">
+            <PressButton
+              className="overlay-btn"
+              style={{ flex: 1 }}
+              onClick={() => window.location.reload()}
+            >
+              Reload UI
+            </PressButton>
+            {(systemInfo?.can_power_control || hasBattery(battery)) && (
+              <>
+                <PressButton
+                  className={`overlay-btn${confirmAction === "reboot" ? " confirming" : ""}`}
+                  style={{ flex: 1 }}
+                  onClick={() => handlePowerAction("reboot")}
+                >
+                  {confirmAction === "reboot" ? "Confirm?" : "Reboot"}
+                </PressButton>
+                <PressButton
+                  className={`overlay-btn${confirmAction === "poweroff" ? " confirming" : ""}`}
+                  style={{ flex: 1 }}
+                  onClick={() => handlePowerAction("poweroff")}
+                >
+                  {confirmAction === "poweroff" ? "Confirm?" : "Shut Down"}
+                </PressButton>
+              </>
+            )}
+          </div>
+          {powerStatus && <div className="network-summary">{powerStatus}</div>}
+        </div>
+
+        <PressButton
+          className="overlay-btn advanced-toggle-btn"
+          onClick={() => setShowAdvanced((v) => !v)}
+          aria-expanded={showAdvanced}
+        >
+          {showAdvanced ? "Advanced ▾" : "Advanced ▸"}
+        </PressButton>
+
+        {showAdvanced && (
+          <div className="advanced-section">
+            <div className="form-group">
+              <label>API Endpoint</label>
+              <div className="input-inline">
+                <input
+                  type="text"
+                  value={config.endpointUrl}
+                  onChange={(e) => handleChange("endpointUrl", e.target.value)}
+                />
+                <PressButton
+                  className="overlay-btn btn-sm"
+                  onClick={handleTestConnection}
+                  disabled={testState.status === "testing"}
+                >
+                  {testState.status === "testing" ? "Testing..." : testState.status === "ok" ? "OK" : "Test"}
+                </PressButton>
+              </div>
+              {testState.status !== "idle" && (
+                <div
+                  className={`endpoint-test-status ${testState.status}`}
+                  role="status"
+                  aria-live="polite"
+                >
+                  {testState.message}
+                </div>
+              )}
+            </div>
+
+            <div className="form-group">
+              <label>Model Name</label>
               <input
-                type="range"
-                min="8"
-                max="128"
-                step="8"
-                value={config.visualizerBars}
-                onChange={(e) => handleChange("visualizerBars", e.target.value)}
+                type="text"
+                value={config.modelName}
+                onChange={(e) => handleChange("modelName", e.target.value)}
+                list="model-suggestions"
+              />
+              <datalist id="model-suggestions">
+                <option value="gemma4-e2b"></option>
+                <option value="gemma-4-2b"></option>
+              </datalist>
+            </div>
+
+            <div className="form-group">
+              <label>API Key</label>
+              <input
+                type="password"
+                placeholder="Optional api key"
+                value={config.apiKey}
+                onChange={(e) => handleChange("apiKey", e.target.value)}
               />
             </div>
+
+            <div className="form-group">
+              <label>Touch Language Mode</label>
+              <select
+                value={config.touchLanguageMode}
+                onChange={(e) => handleChange("touchLanguageMode", e.target.value)}
+              >
+                <option value="picker">Picker — tap opens a language list</option>
+                <option value="cycle">Cycle — tap advances to the next</option>
+              </select>
+            </div>
+
+            <div className="form-group">
+              <label>Keyboard Mode</label>
+              <select
+                value={config.keyboardMode}
+                onChange={(e) => handleChange("keyboardMode", e.target.value)}
+              >
+                <option value="landscape">
+                  Landscape — active person (Space / Z / ← →)
+                </option>
+                <option value="vertical">
+                  Vertical — two-hand (Z / X / ← → / − +)
+                </option>
+              </select>
+            </div>
+
+            <div className="form-group">
+              <label>Translation Prompt</label>
+              <select
+                value={config.promptMode || "fast"}
+                onChange={(e) => handleChange("promptMode", e.target.value)}
+              >
+                <option value="fast">Fast prompt — plain text (default)</option>
+                <option value="slow">Slow prompt — JSON wrapper</option>
+              </select>
+              {config.promptMode === "slow" && (
+                <div className="prompt-mode-warning" role="alert">
+                  Warning: Slow prompt is slower and less accurate on this model (and may fail to translate in simple-language mode).
+                </div>
+              )}
+            </div>
+
+            <div className="form-group">
+              <label>Visualizer</label>
+              <div className="slider-row">
+                <div className="slider-group">
+                  <label>
+                    Bars: <span>{config.visualizerBars}</span>
+                  </label>
+                  <input
+                    type="range"
+                    min="8"
+                    max="128"
+                    step="8"
+                    value={config.visualizerBars}
+                    onChange={(e) => handleChange("visualizerBars", e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   )

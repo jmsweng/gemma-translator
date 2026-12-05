@@ -868,6 +868,37 @@ body {
   margin-top: 4px;
 }
 
+.brightness-row,
+.device-actions-row {
+  display: flex;
+  gap: 6px;
+}
+
+.overlay-btn.active,
+.overlay-btn.confirming {
+  background: var(--red-bright);
+  color: var(--bg-black);
+}
+
+.network-summary {
+  font-size: 12px;
+  color: var(--red-bright);
+  opacity: 0.9;
+}
+
+.advanced-toggle-btn {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+.advanced-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-color);
+}
+
 .form-row-checkboxes {
   display: flex;
   flex-direction: column;

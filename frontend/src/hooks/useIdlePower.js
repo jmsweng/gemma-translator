@@ -31,7 +31,9 @@ export function useIdlePower({
   busy = false,
   idleScreenOffSeconds = null,
   idlePoweroffMinutes = null,
+  activeBrightness = 100,
 }) {
+  const fullBrightness = Math.max(20, Math.min(100, Number(activeBrightness) || 100))
   const [defaults, setDefaults] = useState({
     available: false,
     pwm_supported: false,
@@ -102,29 +104,36 @@ export function useIdlePower({
     const prevStage = stageRef.current
     lastActivityRef.current = Date.now()
     poweroffSentRef.current = false
-    setBrightness(100)
+    setBrightness(fullBrightness)
     setStage("active")
     if (prevStage === "off" || prevStage === "countdown") {
       setWaking(true)
       clearTimeout(wakeTimerRef.current)
       wakeTimerRef.current = setTimeout(() => setWaking(false), WAKE_GRACE_MS)
     }
-  }, [setBrightness])
+  }, [setBrightness, fullBrightness])
 
   useEffect(() => {
     return () => clearTimeout(wakeTimerRef.current)
   }, [])
+
+  // Apply active screen brightness immediately when adjusted in Settings.
+  useEffect(() => {
+    if (stageRef.current === "active" || stageRef.current === "countdown") {
+      setBrightness(fullBrightness)
+    }
+  }, [fullBrightness, setBrightness])
 
   // Keep awake and reset idle timer while recording, translating, speaking, or booting.
   useEffect(() => {
     if (busy || battery?.shutting_down) {
       lastActivityRef.current = Date.now()
       if (stageRef.current !== "active") {
-        setBrightness(100)
+        setBrightness(fullBrightness)
         setStage("active")
       }
     }
-  }, [busy, battery?.shutting_down, setBrightness])
+  }, [busy, battery?.shutting_down, setBrightness, fullBrightness])
 
   // Global user activity listeners (capture phase).
   useEffect(() => {
@@ -132,7 +141,7 @@ export function useIdlePower({
       if (stageRef.current === "active" || stageRef.current === "dim") {
         lastActivityRef.current = Date.now()
         if (stageRef.current === "dim") {
-          setBrightness(100)
+          setBrightness(fullBrightness)
           setStage("active")
         }
       }
@@ -146,7 +155,7 @@ export function useIdlePower({
       }
       lastActivityRef.current = Date.now()
       if (stageRef.current === "dim") {
-        setBrightness(100)
+        setBrightness(fullBrightness)
         setStage("active")
       }
     }
@@ -154,7 +163,7 @@ export function useIdlePower({
       if (stageRef.current === "active" || stageRef.current === "dim") {
         lastActivityRef.current = Date.now()
         if (stageRef.current === "dim") {
-          setBrightness(100)
+          setBrightness(fullBrightness)
           setStage("active")
         }
       }
@@ -167,7 +176,7 @@ export function useIdlePower({
       window.removeEventListener("keydown", onKeyDown, true)
       window.removeEventListener("wheel", onWheel, true)
     }
-  }, [setBrightness, wake])
+  }, [setBrightness, wake, fullBrightness])
 
   // 1-second idle state machine.
   useEffect(() => {
@@ -204,7 +213,7 @@ export function useIdlePower({
       if (onBattery && poweroffMin > 0 && idleSec >= poweroffMin * 60) {
         poweroffSentRef.current = false
         setCountdownSeconds(COUNTDOWN_SECONDS)
-        setBrightness(100)
+        setBrightness(fullBrightness)
         setStage("countdown")
         return
       }
@@ -216,14 +225,14 @@ export function useIdlePower({
           return
         }
         if (defaults.pwm_supported && idleSec >= screenOffSec / 2) {
-          setBrightness(defaults.dim_percent)
+          setBrightness(Math.min(defaults.dim_percent, fullBrightness))
           setStage("dim")
           return
         }
       }
 
       if (stageRef.current !== "active") {
-        setBrightness(100)
+        setBrightness(fullBrightness)
         setStage("active")
       }
     }, 1000)
@@ -239,6 +248,7 @@ export function useIdlePower({
     defaults.dim_percent,
     screenOffSec,
     poweroffMin,
+    fullBrightness,
     setBrightness,
   ])
 

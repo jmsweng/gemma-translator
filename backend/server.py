@@ -76,6 +76,12 @@ POWEROFF_REQUEST_FILE = os.environ.get(
     "X1200_POWEROFF_FILE",
     os.path.join(os.path.dirname(BATTERY_STATUS_FILE) or "/run/x1200", "poweroff_request"),
 )
+RADIOS_OVERRIDE_FILE = os.environ.get(
+    "X1200_RADIOS_OVERRIDE_FILE",
+    os.path.join(os.path.dirname(BATTERY_STATUS_FILE) or "/run/x1200", "radios_keep_on"),
+)
+VOLUME_STATE_PATH = os.path.join(BASE_DIR, ".volume")
+LAST_LANGS_PATH = os.path.join(BASE_DIR, ".last_langs")
 BACKLIGHT_PWM_SCRIPT = os.path.realpath(os.path.join(BASE_DIR, "..", "tools", "backlight_pwm.py"))
 
 
@@ -645,10 +651,75 @@ def _warm_worker():
             _finish_job_locked()
 
 
+def _load_last_langs():
+    try:
+        with open(LAST_LANGS_PATH) as f:
+            raw = f.read().strip()
+        langs = [l.strip() for l in raw.split(",") if l.strip() in LANG_NAMES]
+        langs = list(dict.fromkeys(langs))[:MAX_MODELS]
+        return langs if len(langs) >= 2 else None
+    except Exception:
+        return None
+
+
+def _save_last_langs(langs):
+    cleaned = [l for l in dict.fromkeys(langs) if l in LANG_NAMES][:MAX_MODELS]
+    if len(cleaned) < 2:
+        return
+    try:
+        with open(LAST_LANGS_PATH, "w") as f:
+            f.write(",".join(cleaned) + "\n")
+    except Exception:
+        pass
+
+
+def _get_system_info():
+    ips = []
+    try:
+        out = subprocess.check_output(["hostname", "-I"], text=True, timeout=2).strip()
+        for tok in out.split():
+            if ":" not in tok and not tok.startswith("127."):
+                ips.append(tok)
+    except Exception:
+        pass
+    if not ips:
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            s.close()
+            if ip and not ip.startswith("127."):
+                ips.append(ip)
+        except Exception:
+            pass
+
+    wifi_blocked = None
+    rfkill = shutil.which("rfkill") or "/usr/sbin/rfkill"
+    try:
+        out = subprocess.check_output([rfkill, "list", "wifi"], text=True, timeout=2)
+        if "Soft blocked: yes" in out or "Hard blocked: yes" in out:
+            wifi_blocked = True
+        elif "Soft blocked: no" in out:
+            wifi_blocked = False
+    except Exception:
+        pass
+
+    power_dir = os.path.dirname(POWEROFF_REQUEST_FILE) or "/run/x1200"
+    return {
+        "ips": ips,
+        "wifi_blocked": wifi_blocked,
+        "radios_off_on_battery": os.environ.get("RADIOS_OFF_ON_BATTERY", "0") == "1",
+        "keep_radios_on": os.path.exists(RADIOS_OVERRIDE_FILE),
+        "can_power_control": os.path.isdir(power_dir) and os.access(power_dir, os.W_OK),
+    }
+
+
 def request_warm_languages(langs):
     """POST /api/warmup. Returns the status, already marked busy if work starts."""
     global _warm_pending
     langs = [l for l in dict.fromkeys(langs) if isinstance(l, str) and l][:MAX_MODELS]
+    if len(langs) >= 2:
+        _save_last_langs(langs)
     with _warm_cv:
         if WARMUP_ENABLED and langs:
             if _warm["busy"]:
@@ -666,7 +737,10 @@ def start_warmup():
         return
     threading.Thread(target=_warm_worker, daemon=True, name="warmup").start()
     timings = _load_timings()
-    langs = WARMUP_LANGS[:MAX_MODELS]
+    if "WARMUP_LANGS" in os.environ:
+        langs = WARMUP_LANGS[:MAX_MODELS]
+    else:
+        langs = _load_last_langs() or WARMUP_LANGS[:MAX_MODELS]
     steps = [_make_step("llm", timings=timings)] + _missing_lang_steps(langs, timings)
     with _warm_cv:
         _start_job_locked("boot", steps, langs)
@@ -1162,6 +1236,12 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
 
             if success:
                 current_vol = get_vol()
+                if action in ("up", "down") and current_vol is not None:
+                    try:
+                        with open(VOLUME_STATE_PATH, "w") as vf:
+                            vf.write(f"{min(100, max(0, int(current_vol))) / 100.0:.2f}\n")
+                    except OSError:
+                        pass
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
                 self.end_headers()
@@ -1238,12 +1318,15 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
         try:
             n = int(self.headers.get('Content-Length', 0))
             data = json.loads(self.rfile.read(n).decode('utf-8')) if n else {}
+            action = str(data.get('action') or 'poweroff')
+            if action not in ('poweroff', 'reboot'):
+                raise ValueError('action must be poweroff or reboot')
             reason = str(data.get('reason') or 'idle')
             directory = os.path.dirname(POWEROFF_REQUEST_FILE) or '.'
             fd, tmp = tempfile.mkstemp(dir=directory, prefix='.poweroff-')
             try:
                 with os.fdopen(fd, 'w') as f:
-                    json.dump({'reason': reason, 'requested_at': int(time.time())}, f)
+                    json.dump({'action': action, 'reason': reason, 'requested_at': int(time.time())}, f)
                 os.chmod(tmp, 0o644)
                 os.replace(tmp, POWEROFF_REQUEST_FILE)
             except BaseException:
@@ -1252,7 +1335,7 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
                 except OSError:
                     pass
                 raise
-            payload = json.dumps({'ok': True}).encode('utf-8')
+            payload = json.dumps({'ok': True, 'action': action}).encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Cache-Control', 'no-store')
@@ -1261,6 +1344,44 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(payload)
         except Exception as e:
             payload = json.dumps({'ok': False, 'error': str(e)}).encode('utf-8')
+            self.send_response(503)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    def handle_system(self):
+        client_ip = self.client_address[0]
+        if client_ip not in ('127.0.0.1', '::1', 'localhost'):
+            self.send_response(403)
+            self.end_headers()
+            self.wfile.write(b'Forbidden: system info is only accessible locally')
+            return
+        try:
+            if self.command == 'POST':
+                n = int(self.headers.get('Content-Length', 0))
+                data = json.loads(self.rfile.read(n).decode('utf-8')) if n else {}
+                if 'keep_radios_on' in data:
+                    if data['keep_radios_on']:
+                        directory = os.path.dirname(RADIOS_OVERRIDE_FILE) or '/run/x1200'
+                        fd, tmp = tempfile.mkstemp(dir=directory, prefix='.radios-')
+                        os.close(fd)
+                        os.chmod(tmp, 0o644)
+                        os.replace(tmp, RADIOS_OVERRIDE_FILE)
+                    else:
+                        try:
+                            os.unlink(RADIOS_OVERRIDE_FILE)
+                        except FileNotFoundError:
+                            pass
+            payload = json.dumps(_get_system_info()).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        except Exception as e:
+            payload = json.dumps({'error': str(e)}).encode('utf-8')
             self.send_response(503)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(payload)))
@@ -1285,6 +1406,9 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
             return
         if self.path.startswith('/api/poweroff'):
             self.handle_poweroff()
+            return
+        if self.path.startswith('/api/system'):
+            self.handle_system()
             return
         
         self.send_response(404)
@@ -1313,6 +1437,10 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
 
         if self.path.startswith('/api/backlight'):
             self.handle_backlight()
+            return
+
+        if self.path.startswith('/api/system'):
+            self.handle_system()
             return
 
         # Clean path to serve static files (strip any ?query cache-buster)

@@ -66,6 +66,10 @@ POWEROFF_FILE = os.environ.get(
     "X1200_POWEROFF_FILE",
     os.path.join(os.path.dirname(STATUS_FILE) or "/run/x1200", "poweroff_request"),
 )
+RADIOS_OVERRIDE_FILE = os.environ.get(
+    "X1200_RADIOS_OVERRIDE_FILE",
+    os.path.join(os.path.dirname(STATUS_FILE) or "/run/x1200", "radios_keep_on"),
+)
 RADIOS_OFF_ON_BATTERY = os.environ.get("RADIOS_OFF_ON_BATTERY", "0") == "1"
 READ_INTERVAL = env_float("X1200_READ_INTERVAL", 30)
 
@@ -248,21 +252,23 @@ def consume_poweroff_request(path=POWEROFF_FILE):
     return data
 
 
-def perform_shutdown(status, reason, notice_s, dry_run, gauge=None, check_hard_floor=False):
-    """Announce shutdown in STATUS_FILE, wait notice_s, then power off."""
+def perform_shutdown(status, reason, notice_s, dry_run, gauge=None, check_hard_floor=False,
+                     action="poweroff", cancel_on_ac=True):
+    """Announce shutdown/reboot in STATUS_FILE, wait notice_s, then run systemctl."""
     write_status(dict(status, shutting_down=True, shutdown_reason=reason))
     if notice_s > 0:
         time.sleep(notice_s)
-    if read_on_ac() is True:
+    if cancel_on_ac and read_on_ac() is True:
         if not check_hard_floor or (gauge and (gauge.read() or (0, 0))[0] > HARD_FLOOR_V):
             log("external power connected: shutdown cancelled")
             write_status(dict(status, shutting_down=False))
             return False
     if dry_run:
-        log("dry run: not shutting down")
+        log(f"dry run: not running systemctl {action}")
         write_status(dict(status, shutting_down=False))
         return False
-    subprocess.run(["systemctl", "poweroff"], check=False)
+    cmd = "reboot" if action == "reboot" else "poweroff"
+    subprocess.run(["systemctl", cmd], check=False)
     return True
 
 
@@ -312,11 +318,17 @@ def run(once=False, dry_run=False):
             return 0
         write_status(status)
 
-        if RADIOS_OFF_ON_BATTERY and reading is not None and on_ac is not None:
-            want_blocked = (on_ac is False)
+        def sync_radios():
+            nonlocal last_radio_blocked
+            if not (RADIOS_OFF_ON_BATTERY and reading is not None and on_ac is not None):
+                return
+            keep_on = os.path.exists(RADIOS_OVERRIDE_FILE)
+            want_blocked = (on_ac is False) and (not keep_on)
             if want_blocked != last_radio_blocked:
                 set_radios(want_blocked, dry_run=dry_run)
                 last_radio_blocked = want_blocked
+
+        sync_radios()
 
         if reading is not None and now - last_logged >= 300:
             log(f"{reading[1]:.0f}% {reading[0]:.3f} V, on_ac={on_ac}")
@@ -342,14 +354,19 @@ def run(once=False, dry_run=False):
 
         deadline = time.time() + READ_INTERVAL
         while True:
+            sync_radios()
             req = consume_poweroff_request()
             if req is not None:
+                action = str(req.get("action") or "poweroff")
                 reason = str(req.get("reason") or "idle")
-                if reason == "idle" and read_on_ac() is True:
+                if action == "poweroff" and reason == "idle" and read_on_ac() is True:
                     log("idle power-off ignored: external power connected")
                 else:
-                    log(f"power-off requested ({reason}): shutting down")
-                    if perform_shutdown(status, reason=reason, notice_s=2, dry_run=dry_run):
+                    log(f"{action} requested ({reason})")
+                    if perform_shutdown(
+                        status, reason=reason, notice_s=2, dry_run=dry_run,
+                        action=action, cancel_on_ac=(action == "poweroff" and reason == "idle"),
+                    ):
                         return 0
             remaining = deadline - time.time()
             if remaining <= 0:
