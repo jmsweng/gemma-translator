@@ -24,10 +24,14 @@ server.log
 *.flac
 coverage/
 
-# Measured warm-up durations (drives the loading bar ETA)
+# Measured warm-up durations (drives the loading bar ETA) and persisted UI state
 backend/.warmup_timings.json
 backend/.volume
+backend/.mic_gain
 backend/.last_langs
+
+# Compact Case v2 files live on the orphan `case-files` branch so `git pull` on the Pi skips them
+Translator_Case_v2/
 
 # Local/exported Moonshine .ort speech models
 *.ort
