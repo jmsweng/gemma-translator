@@ -114,20 +114,6 @@ if [ "$HANDHELD" -eq 1 ]; then
         NEEDS_REBOOT=1
     fi
 
-    # Turn off the Pi 5 power and activity LEDs to save a few milliwatts.
-    if [ -f "$CONFIG_TXT" ]; then
-        for led_param in \
-            "dtparam=pwr_led_trigger=default-on" \
-            "dtparam=pwr_led_activelow=off" \
-            "dtparam=act_led_trigger=none" \
-            "dtparam=act_led_activelow=off"; do
-            if ! grep -qx "$led_param" "$CONFIG_TXT"; then
-                echo "$led_param" | sudo tee -a "$CONFIG_TXT" > /dev/null
-                NEEDS_REBOOT=1
-            fi
-        done
-    fi
-
     # Bootloader: allow 5 A from the X1200 (it can't negotiate it like a USB-C
     # PD supply), and turn the 5 V outputs off after shutdown so nothing keeps
     # draining the cells.
