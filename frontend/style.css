@@ -869,9 +869,31 @@ body {
 }
 
 .brightness-row,
-.device-actions-row {
+.device-actions-row,
+.mic-test-row {
   display: flex;
   gap: 6px;
+}
+
+.mic-hint {
+  font-size: 10px;
+  color: var(--red-bright);
+  opacity: 0.78;
+  line-height: 1.25;
+}
+
+.mic-meter {
+  height: 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+  background: var(--bg-black);
+  overflow: hidden;
+}
+
+.mic-meter-fill {
+  height: 100%;
+  background: var(--red-bright);
+  transition: width 0.06s linear;
 }
 
 .overlay-btn.active,

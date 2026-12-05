@@ -81,6 +81,8 @@ RADIOS_OVERRIDE_FILE = os.environ.get(
     os.path.join(os.path.dirname(BATTERY_STATUS_FILE) or "/run/x1200", "radios_keep_on"),
 )
 VOLUME_STATE_PATH = os.path.join(BASE_DIR, ".volume")
+MIC_GAIN_STATE_PATH = os.path.join(BASE_DIR, ".mic_gain")
+RESPEAKER_LOOPBACK_CONF = os.path.expanduser("~/.config/pipewire/pipewire.conf.d/91-respeaker-asr.conf")
 LAST_LANGS_PATH = os.path.join(BASE_DIR, ".last_langs")
 BACKLIGHT_PWM_SCRIPT = os.path.realpath(os.path.join(BASE_DIR, "..", "tools", "backlight_pwm.py"))
 
@@ -868,6 +870,135 @@ def _wifi_status(rescan=False):
         "networks": networks,
         "saved_only": saved_only,
     }
+
+
+def _pipewire_env():
+    env = os.environ.copy()
+    uid = os.getuid()
+    if "XDG_RUNTIME_DIR" not in env:
+        env["XDG_RUNTIME_DIR"] = f"/run/user/{uid}"
+    if "DBUS_SESSION_BUS_ADDRESS" not in env:
+        env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path=/run/user/{uid}/bus"
+    return env
+
+
+def _read_respeaker_channel():
+    if not os.path.isfile(RESPEAKER_LOOPBACK_CONF):
+        return None
+    try:
+        with open(RESPEAKER_LOOPBACK_CONF, "r", encoding="utf-8") as f:
+            text = f.read()
+        import re
+        m = re.search(r"audio\.position\s*=\s*\[\s*(FL|FR)\s*\]", text)
+        if m:
+            return "conference" if m.group(1) == "FL" else "asr"
+    except OSError:
+        pass
+    return None
+
+
+def _get_mic_status():
+    import re
+    env = _pipewire_env()
+    source = None
+    description = ""
+    gain = None
+    muted = False
+
+    try:
+        out = subprocess.check_output(["pactl", "info"], text=True, timeout=3, env=env)
+        m = re.search(r"^Default Source:\s*(.+)$", out, re.MULTILINE)
+        if m:
+            source = m.group(1).strip()
+    except Exception:
+        pass
+
+    if source:
+        try:
+            out = subprocess.check_output(["pactl", "list", "sources"], text=True, timeout=3, env=env)
+            in_block = False
+            for line in out.splitlines():
+                s = line.strip()
+                if s.startswith("Name:"):
+                    in_block = (s.split(":", 1)[1].strip() == source)
+                elif in_block and s.startswith("Description:"):
+                    description = s.split(":", 1)[1].strip()
+                    break
+        except Exception:
+            pass
+
+    try:
+        out = subprocess.check_output(
+            ["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"],
+            text=True, timeout=3, env=env,
+        )
+        m = re.search(r"Volume:\s+([0-9.]+)", out)
+        if m:
+            gain = round(float(m.group(1)) * 100)
+        muted = "[MUTED]" in out
+    except Exception:
+        pass
+
+    hardware_dsp = bool(
+        source and re.search(r"respeaker|xvf3800|seeed", f"{source} {description}", re.I)
+    )
+    return {
+        "available": bool(source),
+        "source": source,
+        "description": description or source or "",
+        "hardware_dsp": hardware_dsp,
+        "gain": gain,
+        "muted": muted,
+        "channel": _read_respeaker_channel(),
+    }
+
+
+def _reapply_audio_defaults(env):
+    res_sink = None
+    has_asr = False
+    for _ in range(16):
+        try:
+            sinks = subprocess.check_output(["pactl", "list", "short", "sinks"], text=True, timeout=2, env=env)
+            for ln in sinks.splitlines():
+                cols = ln.split()
+                if len(cols) >= 2 and any(k in cols[1].lower() for k in ("xvf", "respeaker", "seeed")):
+                    res_sink = cols[1]
+                    break
+            sources = subprocess.check_output(["pactl", "list", "short", "sources"], text=True, timeout=2, env=env)
+            has_asr = any(len(ln.split()) >= 2 and ln.split()[1] == "respeaker_asr" for ln in sources.splitlines())
+            if res_sink and has_asr:
+                break
+        except Exception:
+            pass
+        time.sleep(0.5)
+
+    if res_sink:
+        subprocess.run(["pactl", "set-default-sink", res_sink], check=False, timeout=2, env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if has_asr:
+        subprocess.run(["pactl", "set-default-source", "respeaker_asr"], check=False, timeout=2, env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    try:
+        if os.path.isfile(VOLUME_STATE_PATH):
+            with open(VOLUME_STATE_PATH, "r") as vf:
+                vol = min(VOLUME_MAX, max(0.0, float(vf.read().strip())))
+            subprocess.run(["wpctl", "set-volume", "-l", f"{VOLUME_MAX:.2f}", "@DEFAULT_AUDIO_SINK@", f"{vol:.2f}"],
+                           check=False, timeout=2, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+    try:
+        mic_gain = 1.0
+        if os.path.isfile(MIC_GAIN_STATE_PATH):
+            with open(MIC_GAIN_STATE_PATH, "r") as mf:
+                mic_gain = min(2.0, max(0.5, float(mf.read().strip())))
+        subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "0"],
+                       check=False, timeout=2, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SOURCE@", f"{mic_gain:.2f}"],
+                       check=False, timeout=2, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
 
 
 def _get_system_info():
@@ -1703,6 +1834,99 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
         except Exception as e:
             self._send_json(500, {'ok': False, 'error': str(e)})
 
+    def handle_mic(self):
+        client_ip = self.client_address[0]
+        if client_ip not in ('127.0.0.1', '::1', 'localhost'):
+            self.send_response(403)
+            self.end_headers()
+            self.wfile.write(b'Forbidden: microphone control is only accessible locally')
+            return
+
+        if self.command == 'GET':
+            self._send_json(200, _get_mic_status())
+            return
+
+        try:
+            import re
+            n = int(self.headers.get('Content-Length', 0))
+            data = json.loads(self.rfile.read(n).decode('utf-8')) if n else {}
+            env = _pipewire_env()
+
+            if 'gain' in data:
+                raw_gain = data['gain']
+                if isinstance(raw_gain, bool):
+                    raise ValueError('gain must be a number 50..200')
+                gain_pct = round(float(raw_gain))
+                if gain_pct < 50 or gain_pct > 200:
+                    raise ValueError('gain must be between 50 and 200')
+                subprocess.run(
+                    ["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "0"],
+                    check=False, timeout=2, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                subprocess.run(
+                    ["wpctl", "set-volume", "@DEFAULT_AUDIO_SOURCE@", f"{gain_pct / 100.0:.2f}"],
+                    check=True, timeout=3, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                try:
+                    with open(MIC_GAIN_STATE_PATH, "w") as mf:
+                        mf.write(f"{gain_pct / 100.0:.2f}\n")
+                except OSError:
+                    pass
+
+            if 'channel' in data:
+                channel = str(data['channel']).strip().lower()
+                if channel not in ('asr', 'conference'):
+                    raise ValueError('channel must be asr or conference')
+                if not os.path.isfile(RESPEAKER_LOOPBACK_CONF):
+                    raise ValueError('reSpeaker PipeWire config not found')
+                pos = 'FL' if channel == 'conference' else 'FR'
+                desc = (
+                    'reSpeaker (conference channel)'
+                    if channel == 'conference'
+                    else 'reSpeaker (speech recognition channel)'
+                )
+                with open(RESPEAKER_LOOPBACK_CONF, 'r', encoding='utf-8') as f:
+                    text = f.read()
+                new_text = re.sub(
+                    r'(audio\.position\s*=\s*\[\s*)(FL|FR)(\s*\])',
+                    rf'\g<1>{pos}\g<3>',
+                    text,
+                    count=1,
+                )
+                new_text = re.sub(
+                    r'(node\.description\s*=\s*")[^"]*(")',
+                    rf'\g<1>{desc}\g<2>',
+                    new_text,
+                    count=1,
+                )
+                directory = os.path.dirname(RESPEAKER_LOOPBACK_CONF) or '.'
+                fd, tmp = tempfile.mkstemp(dir=directory, prefix='.respeaker-')
+                try:
+                    with os.fdopen(fd, 'w', encoding='utf-8') as tf:
+                        tf.write(new_text)
+                    os.chmod(tmp, 0o644)
+                    os.replace(tmp, RESPEAKER_LOOPBACK_CONF)
+                except BaseException:
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+                    raise
+
+                res = subprocess.run(
+                    ['systemctl', '--user', 'restart', 'pipewire', 'pipewire-pulse', 'wireplumber'],
+                    capture_output=True, text=True, timeout=10, env=env,
+                )
+                if res.returncode != 0:
+                    raise RuntimeError((res.stderr or res.stdout or 'Failed to restart PipeWire').strip())
+                _reapply_audio_defaults(env)
+
+            self._send_json(200, {'ok': True, **_get_mic_status()})
+        except ValueError as e:
+            self._send_json(400, {'ok': False, 'error': str(e)})
+        except Exception as e:
+            self._send_json(500, {'ok': False, 'error': str(e)})
+
     def do_POST(self):
         if self.path.startswith('/proxy'):
             self.handle_proxy()
@@ -1727,6 +1951,9 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
             return
         if self.path.startswith('/api/wifi'):
             self.handle_wifi()
+            return
+        if self.path.startswith('/api/mic'):
+            self.handle_mic()
             return
         
         self.send_response(404)
@@ -1763,6 +1990,10 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
 
         if self.path.startswith('/api/wifi'):
             self.handle_wifi()
+            return
+
+        if self.path.startswith('/api/mic'):
+            self.handle_mic()
             return
 
         # Clean path to serve static files (strip any ?query cache-buster)

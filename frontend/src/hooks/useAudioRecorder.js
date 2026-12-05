@@ -29,38 +29,66 @@ import { getMergedSamples, resample, blobToBase64 } from "../utils/audioHelpers"
 // ("reSpeaker (speech recognition channel)"). Running Chromium's own versions
 // on top usually makes recognition worse, so they're turned off for these.
 const HARDWARE_DSP_MIC = /respeaker|xvf3800|seeed/i
+let _backendHardwareDspPromise = null
+
+async function backendDefaultHasHardwareDsp() {
+  if (!_backendHardwareDspPromise) {
+    _backendHardwareDspPromise = fetch("/api/mic", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => !!data?.hardware_dsp)
+      .catch(() => false)
+  }
+  return _backendHardwareDspPromise
+}
 
 async function defaultMicHasHardwareDsp() {
   try {
     const devices = await navigator.mediaDevices.enumerateDevices()
     const inputs = devices.filter((d) => d.kind === "audioinput")
     // Chromium lists the system default as deviceId "default", labelled
-    // "Default - <name>". Labels are empty until mic permission is granted,
-    // which the kiosk grants up front (--use-fake-ui-for-media-stream).
+    // "Default - <name>". Labels can be empty before the first permission grant,
+    // so fall back to /api/mic when the label isn't populated yet.
     const def = inputs.find((d) => d.deviceId === "default") || inputs[0]
-    return !!def && HARDWARE_DSP_MIC.test(def.label)
+    if (def?.label) {
+      return HARDWARE_DSP_MIC.test(def.label)
+    }
   } catch {
-    return false
+    // Fall through to backend check.
   }
+  return backendDefaultHasHardwareDsp()
 }
 
-async function openMic() {
+export async function openMic() {
   if (!navigator.mediaDevices?.getUserMedia) {
     // Browsers only offer the mic on localhost or HTTPS.
     throw new Error("Microphone unavailable: HTTPS is required when accessing from remote devices")
   }
+  const dspConstraints = {
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+  }
+  let stream
   if (await defaultMicHasHardwareDsp()) {
     try {
-      return await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      })
+      stream = await navigator.mediaDevices.getUserMedia({ audio: dspConstraints })
     } catch (err) {
       // Only fall back for constraint problems; a missing or busy mic should
       // still reach micErrorMessage with its real cause.
       if (err.name !== "OverconstrainedError" && err.name !== "TypeError") throw err
     }
   }
-  return navigator.mediaDevices.getUserMedia({ audio: true })
+  if (!stream) {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    const track = stream.getAudioTracks()[0]
+    if (track && HARDWARE_DSP_MIC.test(track.label)) {
+      const settings = track.getSettings?.() || {}
+      if (settings.echoCancellation !== false) {
+        track.applyConstraints(dspConstraints).catch(() => {})
+      }
+    }
+  }
+  return stream
 }
 
 // Plain-language message for the error drawer.

@@ -174,8 +174,13 @@ if [ "$HANDHELD" -eq 1 ]; then
     RESPEAKER_CARD="$(grep -i -E 'xvf|respeaker|seeed' /proc/asound/cards 2>/dev/null | awk '{print $1; exit}' || true)"
     if [ -n "$RESPEAKER_CARD" ] && command -v amixer &> /dev/null; then
         amixer -c "$RESPEAKER_CARD" sset 'PCM',1 100% >/dev/null 2>&1 || true
+        amixer -c "$RESPEAKER_CARD" sset 'Headset',0 100% cap >/dev/null 2>&1 || true
+        amixer -c "$RESPEAKER_CARD" sset 'Headset',1 100% cap >/dev/null 2>&1 || true
         sudo alsactl store 2>/dev/null || true
     fi
+
+    # Keep user PipeWire running from boot so start.sh can configure audio immediately.
+    sudo loginctl enable-linger "${CURRENT_USER}" 2>/dev/null || true
 else
     echo "[6/9] Handheld case setup skipped (run with --handheld for the X1200 UPS and reSpeaker)."
 fi

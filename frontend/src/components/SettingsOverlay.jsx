@@ -16,6 +16,8 @@
 
 import React from "react"
 import { hasBattery, formatMinutesLeft } from "../hooks/useBattery"
+import { openMic } from "../hooks/useAudioRecorder"
+import { getMergedSamples } from "../utils/audioHelpers"
 import PressButton from "./PressButton"
 import WifiOverlay from "./WifiOverlay"
 
@@ -49,8 +51,76 @@ export default function SettingsOverlay({
   const [showAdvanced, setShowAdvanced] = React.useState(false);
   const [showWifi, setShowWifi] = React.useState(false);
   const [systemInfo, setSystemInfo] = React.useState(null);
+  const [micInfo, setMicInfo] = React.useState(null);
+  const [micBusy, setMicBusy] = React.useState(false);
+  const [micTest, setMicTest] = React.useState({
+    phase: "idle", // "idle" | "recording" | "playing" | "done" | "error"
+    level: 0,
+    secondsLeft: 3,
+    summary: "",
+  });
   const [confirmAction, setConfirmAction] = React.useState(null);
   const [powerStatus, setPowerStatus] = React.useState("");
+
+  const micTestRef = React.useRef({
+    stream: null,
+    ctx: null,
+    proc: null,
+    source: null,
+    playSource: null,
+    timer: null,
+    raf: null,
+    samples: null,
+    sampleRate: 16000,
+    chunks: [],
+  });
+
+  const stopMicTest = React.useCallback((keepResult = false) => {
+    const t = micTestRef.current;
+    if (t.timer) {
+      clearInterval(t.timer);
+      t.timer = null;
+    }
+    if (t.raf) {
+      cancelAnimationFrame(t.raf);
+      t.raf = null;
+    }
+    if (t.playSource) {
+      try { t.playSource.stop(); } catch {}
+      t.playSource = null;
+    }
+    if (t.proc) {
+      try { t.proc.disconnect(); } catch {}
+      t.proc.onaudioprocess = null;
+      t.proc = null;
+    }
+    if (t.source) {
+      try { t.source.disconnect(); } catch {}
+      t.source = null;
+    }
+    if (t.stream) {
+      t.stream.getTracks().forEach((tr) => tr.stop());
+      t.stream = null;
+    }
+    if (t.ctx && t.ctx.state !== "closed") {
+      t.ctx.close().catch(() => {});
+    }
+    t.ctx = null;
+    if (!keepResult) {
+      t.samples = null;
+      t.chunks = [];
+      setMicTest({ phase: "idle", level: 0, secondsLeft: 3, summary: "" });
+    }
+  }, []);
+
+  const fetchMicInfo = React.useCallback(() => {
+    fetch("/api/mic", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) setMicInfo(data);
+      })
+      .catch(() => {});
+  }, []);
 
   const fetchSystemInfo = React.useCallback(() => {
     fetch("/api/system", { cache: "no-store" })
@@ -65,14 +135,18 @@ export default function SettingsOverlay({
     if (isActive) {
       onRefreshVolume();
       fetchSystemInfo();
+      fetchMicInfo();
     } else {
+      stopMicTest(false);
       setTestState({ status: "idle", message: "" });
       setShowAdvanced(false);
       setShowWifi(false);
       setConfirmAction(null);
       setPowerStatus("");
     }
-  }, [isActive, onRefreshVolume, fetchSystemInfo]);
+  }, [isActive, onRefreshVolume, fetchSystemInfo, fetchMicInfo, stopMicTest]);
+
+  React.useEffect(() => () => stopMicTest(false), [stopMicTest]);
 
   React.useEffect(() => {
     if (!confirmAction) return;
@@ -89,6 +163,159 @@ export default function SettingsOverlay({
   const handleChange = (key, value) => {
     setConfig((prev) => ({ ...prev, [key]: value }))
   }
+
+  const updateMic = async (payload) => {
+    setMicBusy(true);
+    try {
+      const res = await fetch("/api/mic", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setMicInfo(data);
+      }
+    } catch {
+      // Ignore transient errors.
+    } finally {
+      setMicBusy(false);
+    }
+  };
+
+  const playMicBuffer = async (samples, sampleRate, summary) => {
+    const t = micTestRef.current;
+    if (!samples || samples.length === 0) {
+      setMicTest({ phase: "done", level: 0, secondsLeft: 0, summary });
+      return;
+    }
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AudioCtx();
+      t.ctx = ctx;
+      if (ctx.state === "suspended") await ctx.resume();
+      const buf = ctx.createBuffer(1, samples.length, sampleRate);
+      buf.getChannelData(0).set(samples);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      t.playSource = src;
+      setMicTest({ phase: "playing", level: 0, secondsLeft: 0, summary });
+      src.onended = () => {
+        t.playSource = null;
+        if (t.ctx === ctx && ctx.state !== "closed") {
+          ctx.close().catch(() => {});
+          t.ctx = null;
+        }
+        setMicTest((prev) =>
+          prev.phase === "playing" ? { ...prev, phase: "done" } : prev,
+        );
+      };
+      src.start();
+    } catch {
+      setMicTest({ phase: "done", level: 0, secondsLeft: 0, summary });
+    }
+  };
+
+  const finishMicRecording = () => {
+    const t = micTestRef.current;
+    const chunks = t.chunks;
+    const sampleRate = t.sampleRate || 16000;
+    stopMicTest(true);
+    const merged = chunks.length ? getMergedSamples(chunks) : new Float32Array(0);
+    t.chunks = [];
+    t.samples = merged;
+    let peak = 0;
+    for (let i = 0; i < merged.length; i++) {
+      const a = Math.abs(merged[i]);
+      if (a > peak) peak = a;
+    }
+    let summary;
+    if (peak < 0.002) {
+      summary = "No audio detected — check mic or try higher gain";
+    } else {
+      const db = Math.round(20 * Math.log10(peak));
+      if (db < -32) {
+        summary = `Peak: ${db} dB · Quiet (try higher gain or Conference)`;
+      } else if (db > -2) {
+        summary = `Peak: ${db} dB · Very loud (lower gain)`;
+      } else {
+        summary = `Peak: ${db} dB · Good`;
+      }
+    }
+    playMicBuffer(merged, sampleRate, summary);
+  };
+
+  const handleStartMicTest = async () => {
+    if (micTest.phase === "recording") {
+      finishMicRecording();
+      return;
+    }
+    stopMicTest(false);
+    const t = micTestRef.current;
+    try {
+      const stream = await openMic();
+      t.stream = stream;
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AudioCtx();
+      t.ctx = ctx;
+      t.sampleRate = ctx.sampleRate || 16000;
+      if (ctx.state === "suspended") await ctx.resume();
+
+      const source = ctx.createMediaStreamSource(stream);
+      t.source = source;
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+
+      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      t.proc = proc;
+      t.chunks = [];
+      proc.onaudioprocess = (e) => {
+        t.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+      };
+      source.connect(proc);
+      proc.connect(ctx.destination);
+
+      const startedAt = Date.now();
+      setMicTest({ phase: "recording", level: 0, secondsLeft: 3, summary: "" });
+
+      const dataArr = new Float32Array(analyser.fftSize);
+      const tickMeter = () => {
+        if (!t.stream) return;
+        analyser.getFloatTimeDomainData(dataArr);
+        let maxAbs = 0;
+        for (let i = 0; i < dataArr.length; i++) {
+          const a = Math.abs(dataArr[i]);
+          if (a > maxAbs) maxAbs = a;
+        }
+        const pct = Math.min(100, Math.round(Math.sqrt(maxAbs) * 100));
+        setMicTest((prev) => (prev.phase === "recording" ? { ...prev, level: pct } : prev));
+        t.raf = requestAnimationFrame(tickMeter);
+      };
+      t.raf = requestAnimationFrame(tickMeter);
+
+      t.timer = setInterval(() => {
+        const elapsed = (Date.now() - startedAt) / 1000;
+        const left = Math.max(0, Math.ceil(3 - elapsed));
+        if (elapsed >= 3) {
+          finishMicRecording();
+        } else {
+          setMicTest((prev) =>
+            prev.phase === "recording" ? { ...prev, secondsLeft: left } : prev,
+          );
+        }
+      }, 200);
+    } catch (err) {
+      stopMicTest(false);
+      setMicTest({
+        phase: "error",
+        level: 0,
+        secondsLeft: 0,
+        summary: err?.message || "Microphone unavailable",
+      });
+    }
+  };
 
   const handleKeepRadiosToggle = async (keepOn) => {
     try {
@@ -198,6 +425,96 @@ export default function SettingsOverlay({
             </div>
           </div>
         )}
+
+        <div className="form-group">
+          <label>Microphone</label>
+          <div className="network-summary">
+            {micInfo?.available
+              ? micInfo.description || micInfo.source
+              : "Microphone not detected"}
+          </div>
+          {micInfo?.available && (
+            <>
+              <div className="brightness-row" style={{ marginTop: "4px" }}>
+                {[75, 100, 125, 150].map((g) => (
+                  <PressButton
+                    key={g}
+                    className={`overlay-btn${typeof micInfo.gain === "number" && Math.abs(micInfo.gain - g) <= 3 ? " active" : ""}`}
+                    style={{ flex: 1 }}
+                    disabled={micBusy}
+                    onClick={() => updateMic({ gain: g })}
+                  >
+                    {g}%
+                  </PressButton>
+                ))}
+              </div>
+              {micInfo.channel && (
+                <>
+                  <div className="brightness-row" style={{ marginTop: "4px" }}>
+                    <PressButton
+                      className={`overlay-btn${micInfo.channel === "asr" ? " active" : ""}`}
+                      style={{ flex: 1 }}
+                      disabled={micBusy}
+                      onClick={() => updateMic({ channel: "asr" })}
+                    >
+                      {micBusy && micInfo.channel !== "asr" ? "Switching..." : "ASR (Ch 1)"}
+                    </PressButton>
+                    <PressButton
+                      className={`overlay-btn${micInfo.channel === "conference" ? " active" : ""}`}
+                      style={{ flex: 1 }}
+                      disabled={micBusy}
+                      onClick={() => updateMic({ channel: "conference" })}
+                    >
+                      {micBusy && micInfo.channel !== "conference" ? "Switching..." : "Conference (Ch 0)"}
+                    </PressButton>
+                  </div>
+                  <div className="mic-hint">
+                    ASR = cleaner speech recognition · Conference = stronger AGC for quiet/far voices
+                  </div>
+                </>
+              )}
+              <div className="mic-test-row" style={{ marginTop: "4px" }}>
+                <PressButton
+                  className={`overlay-btn${micTest.phase === "recording" ? " confirming" : ""}`}
+                  style={{ flex: 1 }}
+                  disabled={micBusy || micTest.phase === "playing"}
+                  onClick={handleStartMicTest}
+                >
+                  {micTest.phase === "recording"
+                    ? `Stop (${micTest.secondsLeft}s)`
+                    : micTest.phase === "playing"
+                      ? "Playing back..."
+                      : "Test Mic (3s)"}
+                </PressButton>
+                {micTest.phase === "done" && micTestRef.current.samples?.length > 0 && (
+                  <PressButton
+                    className="overlay-btn"
+                    onClick={() =>
+                      playMicBuffer(
+                        micTestRef.current.samples,
+                        micTestRef.current.sampleRate,
+                        micTest.summary,
+                      )
+                    }
+                  >
+                    Replay
+                  </PressButton>
+                )}
+              </div>
+              {micTest.phase === "recording" && (
+                <div className="mic-meter" aria-label="Microphone level">
+                  <div
+                    className="mic-meter-fill"
+                    style={{ width: `${micTest.level}%` }}
+                  />
+                </div>
+              )}
+              {micTest.summary && (
+                <div className="network-summary">{micTest.summary}</div>
+              )}
+            </>
+          )}
+        </div>
 
         {hasBattery(battery) && (
           <div className="form-group">
