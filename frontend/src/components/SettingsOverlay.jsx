@@ -17,6 +17,7 @@
 import React from "react"
 import { hasBattery, formatMinutesLeft } from "../hooks/useBattery"
 import PressButton from "./PressButton"
+import WifiOverlay from "./WifiOverlay"
 
 // Fullscreen developer settings: theme color, LLM endpoint/model/key,
 // keyboard mode, TTS toggle, visualizer density, and system volume
@@ -46,6 +47,7 @@ export default function SettingsOverlay({
 
   const [testState, setTestState] = React.useState({ status: "idle", message: "" });
   const [showAdvanced, setShowAdvanced] = React.useState(false);
+  const [showWifi, setShowWifi] = React.useState(false);
   const [systemInfo, setSystemInfo] = React.useState(null);
   const [confirmAction, setConfirmAction] = React.useState(null);
   const [powerStatus, setPowerStatus] = React.useState("");
@@ -66,6 +68,7 @@ export default function SettingsOverlay({
     } else {
       setTestState({ status: "idle", message: "" });
       setShowAdvanced(false);
+      setShowWifi(false);
       setConfirmAction(null);
       setPowerStatus("");
     }
@@ -96,7 +99,8 @@ export default function SettingsOverlay({
       });
       if (res.ok) {
         setSystemInfo(await res.json());
-        setTimeout(fetchSystemInfo, 1200);
+        setTimeout(fetchSystemInfo, 1000);
+        setTimeout(fetchSystemInfo, 2500);
       }
     } catch {
       // Ignore transient errors.
@@ -319,6 +323,7 @@ export default function SettingsOverlay({
           <div className="form-group">
             <label>Network</label>
             <div className="network-summary">
+              {systemInfo.wifi_ssid ? `Wi-Fi: ${systemInfo.wifi_ssid} · ` : ""}
               {systemInfo.ips?.length ? `IP: ${systemInfo.ips.join(", ")}` : "Offline (no IP)"}
               {systemInfo.wifi_blocked !== null &&
                 ` · Wi-Fi ${systemInfo.wifi_blocked ? "blocked" : "on"}`}
@@ -332,6 +337,22 @@ export default function SettingsOverlay({
                 />
                 <span className="checkbox-label">Keep Wi-Fi/BT on while on battery</span>
               </label>
+            )}
+            {systemInfo.wifi_available && (
+              <div style={{ marginTop: "4px" }}>
+                <PressButton
+                  className="overlay-btn wifi-open-btn"
+                  disabled={systemInfo.wifi_blocked === true}
+                  onClick={() => setShowWifi(true)}
+                >
+                  Change Wi-Fi Network ▸
+                </PressButton>
+                {systemInfo.wifi_blocked === true && (
+                  <div className="network-summary" style={{ marginTop: "3px" }}>
+                    Enable Wi-Fi above to change networks.
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -492,6 +513,14 @@ export default function SettingsOverlay({
           </div>
         )}
       </div>
+      <WifiOverlay
+        isActive={isActive && showWifi}
+        onClose={() => {
+          setShowWifi(false);
+          fetchSystemInfo();
+        }}
+        onNetworkChanged={fetchSystemInfo}
+      />
     </div>
   )
 }

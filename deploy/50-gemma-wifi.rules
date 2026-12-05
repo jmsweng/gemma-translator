@@ -1,0 +1,11 @@
+// Allow members of netdev (including the kiosk user) to scan and switch Wi-Fi
+// networks via NetworkManager without an interactive password prompt.
+polkit.addRule(function(action, subject) {
+    if ((action.id == "org.freedesktop.NetworkManager.wifi.scan" ||
+         action.id == "org.freedesktop.NetworkManager.network-control" ||
+         action.id == "org.freedesktop.NetworkManager.settings.modify.system" ||
+         action.id == "org.freedesktop.NetworkManager.settings.modify.own") &&
+        subject.isInGroup("netdev")) {
+        return polkit.Result.YES;
+    }
+});

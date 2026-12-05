@@ -150,6 +150,12 @@ if [ "$HANDHELD" -eq 1 ]; then
     sudo systemctl enable x1200-monitor.service
     sudo systemctl restart x1200-monitor.service
 
+    # Allow the kiosk user (group netdev) to scan and switch Wi-Fi via nmcli.
+    if [ -d /etc/polkit-1/rules.d ] && [ -f "${PROJECT_DIR}/deploy/50-gemma-wifi.rules" ]; then
+        sudo cp "${PROJECT_DIR}/deploy/50-gemma-wifi.rules" /etc/polkit-1/rules.d/50-gemma-wifi.rules
+        sudo chmod 644 /etc/polkit-1/rules.d/50-gemma-wifi.rules
+    fi
+
     # Microphone: a virtual source with only the reSpeaker's speech-recognition
     # channel. Needs the reSpeaker plugged in now to learn its source name.
     RESPEAKER_SOURCE="$(pactl list short sources 2>/dev/null | awk '{print $2}' \

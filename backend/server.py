@@ -673,6 +673,203 @@ def _save_last_langs(langs):
         pass
 
 
+def _wifi_rfkill_blocked():
+    rfkill = shutil.which("rfkill") or "/usr/sbin/rfkill"
+    try:
+        out = subprocess.check_output([rfkill, "list", "wifi"], text=True, timeout=2)
+        if "Soft blocked: yes" in out or "Hard blocked: yes" in out:
+            return True
+        if "Soft blocked: no" in out:
+            return False
+    except Exception:
+        pass
+    return None
+
+
+def _run_nmcli(args, timeout=20):
+    cmd = ["nmcli", *args]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    err = (res.stderr or "").lower()
+    if res.returncode != 0 and ("not authorized" in err or "insufficient privileges" in err):
+        res = subprocess.run(["sudo", "-n", "nmcli", *args], capture_output=True, text=True, timeout=timeout)
+    return res
+
+
+def _split_nmcli_terse(line):
+    fields = []
+    cur = []
+    escaped = False
+    for ch in line:
+        if escaped:
+            cur.append(ch)
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif ch == ":":
+            fields.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    fields.append("".join(cur))
+    return fields
+
+
+def _get_wifi_iface():
+    if shutil.which("nmcli") is None:
+        return (None, "", "")
+    try:
+        res = _run_nmcli(["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"], timeout=5)
+        if res.returncode != 0:
+            return (None, "", "")
+        for line in res.stdout.splitlines():
+            parts = _split_nmcli_terse(line)
+            if len(parts) >= 4 and parts[1] == "wifi":
+                return (parts[0], parts[2], parts[3])
+    except Exception:
+        pass
+    return (None, "", "")
+
+
+def _get_saved_wifi_connections():
+    saved = {}
+    if shutil.which("nmcli") is None:
+        return saved
+    try:
+        res = _run_nmcli(["-t", "-f", "NAME,UUID,TYPE", "connection", "show"], timeout=5)
+        if res.returncode != 0:
+            return saved
+        for line in res.stdout.splitlines():
+            parts = _split_nmcli_terse(line)
+            if len(parts) >= 3 and parts[2] == "802-11-wireless":
+                name, uuid = parts[0], parts[1]
+                ssid_res = _run_nmcli(["-g", "802-11-wireless.ssid", "connection", "show", "uuid", uuid], timeout=5)
+                ssid = ssid_res.stdout.strip() if ssid_res.returncode == 0 else ""
+                if ssid:
+                    saved.setdefault(ssid, []).append({"name": name, "uuid": uuid})
+    except Exception:
+        pass
+    return saved
+
+
+def _get_wifi_ip(iface):
+    if not iface:
+        return None
+    try:
+        res = _run_nmcli(["-g", "IP4.ADDRESS", "device", "show", iface], timeout=5)
+        if res.returncode == 0:
+            first = next((ln.strip() for ln in res.stdout.splitlines() if ln.strip()), "")
+            if first:
+                return first.split("/", 1)[0]
+    except Exception:
+        pass
+    return None
+
+
+def _get_active_wifi_ssid(iface, active_conn):
+    if not iface or not active_conn:
+        return None
+    try:
+        res = _run_nmcli(["-g", "802-11-wireless.ssid", "connection", "show", active_conn], timeout=4)
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    except Exception:
+        pass
+    return None
+
+
+def _wifi_status(rescan=False):
+    wifi_blocked = _wifi_rfkill_blocked()
+    if shutil.which("nmcli") is None:
+        return {
+            "available": False,
+            "iface": None,
+            "wifi_blocked": wifi_blocked,
+            "state": "",
+            "current_ssid": None,
+            "wifi_ip": None,
+            "networks": [],
+            "saved_only": [],
+        }
+
+    iface, state, active_conn = _get_wifi_iface()
+    if rescan and iface and not wifi_blocked:
+        try:
+            _run_nmcli(["device", "wifi", "rescan", "ifname", iface], timeout=12)
+        except Exception:
+            pass
+
+    saved_map = _get_saved_wifi_connections()
+    wifi_ip = _get_wifi_ip(iface) if (iface and not wifi_blocked) else None
+    by_ssid = {}
+
+    if iface and not wifi_blocked:
+        try:
+            res = _run_nmcli(
+                ["-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "no", "ifname", iface],
+                timeout=10,
+            )
+            if res.returncode == 0:
+                for line in res.stdout.splitlines():
+                    parts = _split_nmcli_terse(line)
+                    if len(parts) < 4:
+                        continue
+                    in_use = parts[0].strip() == "*"
+                    ssid = parts[1]
+                    if not ssid:
+                        continue
+                    try:
+                        signal = max(0, min(100, int(parts[2])))
+                    except ValueError:
+                        signal = 0
+                    sec = parts[3].strip()
+                    if sec == "--":
+                        sec = ""
+                    existing = by_ssid.get(ssid)
+                    if existing is None:
+                        by_ssid[ssid] = {
+                            "ssid": ssid,
+                            "signal": signal,
+                            "security": sec,
+                            "secured": bool(sec),
+                            "in_use": in_use,
+                            "saved": ssid in saved_map,
+                        }
+                    else:
+                        if signal > existing["signal"]:
+                            existing["signal"] = signal
+                        if in_use:
+                            existing["in_use"] = True
+                        if sec and not existing["security"]:
+                            existing["security"] = sec
+                            existing["secured"] = True
+        except Exception:
+            pass
+
+    networks = sorted(
+        by_ssid.values(),
+        key=lambda n: (not n["in_use"], not n["saved"], -n["signal"], n["ssid"].lower()),
+    )
+    current_ssid = next((n["ssid"] for n in networks if n["in_use"]), None)
+    if current_ssid is None and not wifi_blocked and active_conn:
+        current_ssid = _get_active_wifi_ssid(iface, active_conn)
+
+    saved_only = [
+        {"ssid": s, "saved": True}
+        for s in sorted(saved_map.keys(), key=str.lower)
+        if s not in by_ssid
+    ]
+    return {
+        "available": bool(iface),
+        "iface": iface,
+        "wifi_blocked": wifi_blocked,
+        "state": state,
+        "current_ssid": current_ssid,
+        "wifi_ip": wifi_ip,
+        "networks": networks,
+        "saved_only": saved_only,
+    }
+
+
 def _get_system_info():
     ips = []
     try:
@@ -693,21 +890,16 @@ def _get_system_info():
         except Exception:
             pass
 
-    wifi_blocked = None
-    rfkill = shutil.which("rfkill") or "/usr/sbin/rfkill"
-    try:
-        out = subprocess.check_output([rfkill, "list", "wifi"], text=True, timeout=2)
-        if "Soft blocked: yes" in out or "Hard blocked: yes" in out:
-            wifi_blocked = True
-        elif "Soft blocked: no" in out:
-            wifi_blocked = False
-    except Exception:
-        pass
+    wifi_blocked = _wifi_rfkill_blocked()
+    iface, _state, active_conn = _get_wifi_iface()
+    wifi_ssid = _get_active_wifi_ssid(iface, active_conn) if (iface and not wifi_blocked) else None
 
     power_dir = os.path.dirname(POWEROFF_REQUEST_FILE) or "/run/x1200"
     return {
         "ips": ips,
         "wifi_blocked": wifi_blocked,
+        "wifi_available": bool(iface),
+        "wifi_ssid": wifi_ssid,
         "radios_off_on_battery": os.environ.get("RADIOS_OFF_ON_BATTERY", "0") == "1",
         "keep_radios_on": os.path.exists(RADIOS_OVERRIDE_FILE),
         "can_power_control": os.path.isdir(power_dir) and os.access(power_dir, os.W_OK),
@@ -1388,6 +1580,129 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
 
+    def _send_json(self, status_code, data):
+        payload = json.dumps(data).encode('utf-8')
+        self.send_response(status_code)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def handle_wifi(self):
+        client_ip = self.client_address[0]
+        if client_ip not in ('127.0.0.1', '::1', 'localhost'):
+            self.send_response(403)
+            self.end_headers()
+            self.wfile.write(b'Forbidden: wifi control is only accessible locally')
+            return
+
+        if self.command == 'GET':
+            parsed = urllib.parse.urlparse(self.path)
+            query = urllib.parse.parse_qs(parsed.query)
+            rescan = query.get('rescan', ['0'])[0].lower() in ('1', 'true', 'yes')
+            self._send_json(200, _wifi_status(rescan=rescan))
+            return
+
+        try:
+            n = int(self.headers.get('Content-Length', 0))
+            data = json.loads(self.rfile.read(n).decode('utf-8')) if n else {}
+            action = str(data.get('action') or '').strip().lower()
+
+            if action == 'scan':
+                self._send_json(200, {'ok': True, **_wifi_status(rescan=True)})
+                return
+
+            if _wifi_rfkill_blocked() is True:
+                self._send_json(400, {'ok': False, 'error': 'Wi-Fi is disabled'})
+                return
+
+            iface, _state, _active = _get_wifi_iface()
+            if not iface:
+                self._send_json(400, {'ok': False, 'error': 'No Wi-Fi adapter found'})
+                return
+
+            if action == 'disconnect':
+                res = _run_nmcli(['device', 'disconnect', iface], timeout=10)
+                if res.returncode != 0:
+                    msg = (res.stderr or res.stdout or 'Failed to disconnect').strip()
+                    self._send_json(400, {'ok': False, 'error': msg.splitlines()[-1]})
+                    return
+                self._send_json(200, {'ok': True, **_wifi_status(rescan=False)})
+                return
+
+            ssid = data.get('ssid')
+            if not isinstance(ssid, str) or not ssid or len(ssid) > 64 or any(c in ssid for c in ('\n', '\r', '\0')):
+                self._send_json(400, {'ok': False, 'error': 'Invalid network name (SSID)'})
+                return
+
+            saved_map = _get_saved_wifi_connections()
+            saved_profiles = saved_map.get(ssid, [])
+
+            if action == 'forget':
+                if not saved_profiles:
+                    self._send_json(400, {'ok': False, 'error': 'Network is not saved'})
+                    return
+                for prof in saved_profiles:
+                    res = _run_nmcli(['connection', 'delete', 'uuid', prof['uuid']], timeout=10)
+                    if res.returncode != 0:
+                        msg = (res.stderr or res.stdout or 'Failed to forget network').strip()
+                        self._send_json(400, {'ok': False, 'error': msg.splitlines()[-1]})
+                        return
+                self._send_json(200, {'ok': True, **_wifi_status(rescan=False)})
+                return
+
+            if action == 'connect':
+                password = data.get('password')
+                if password is not None and not isinstance(password, str):
+                    self._send_json(400, {'ok': False, 'error': 'Invalid password'})
+                    return
+                hidden = bool(data.get('hidden'))
+                use_saved = bool(data.get('use_saved')) or (password is None and bool(saved_profiles))
+
+                if use_saved:
+                    if not saved_profiles:
+                        self._send_json(400, {'ok': False, 'error': 'No saved credentials for this network'})
+                        return
+                    res = _run_nmcli(['connection', 'up', 'uuid', saved_profiles[0]['uuid'], 'ifname', iface], timeout=25)
+                else:
+                    prior_uuids = {p['uuid'] for p in saved_profiles}
+                    used_modify = False
+                    res = None
+                    if saved_profiles and password:
+                        mod = _run_nmcli(
+                            ['connection', 'modify', 'uuid', saved_profiles[0]['uuid'],
+                             'wifi-sec.key-mgmt', 'wpa-psk', 'wifi-sec.psk', password],
+                            timeout=10,
+                        )
+                        if mod.returncode == 0:
+                            used_modify = True
+                            res = _run_nmcli(['connection', 'up', 'uuid', saved_profiles[0]['uuid'], 'ifname', iface], timeout=25)
+                    if not used_modify:
+                        cmd = ['device', 'wifi', 'connect', ssid, 'ifname', iface]
+                        if password:
+                            cmd.extend(['password', password])
+                        if hidden:
+                            cmd.extend(['hidden', 'yes'])
+                        res = _run_nmcli(cmd, timeout=25)
+                        if res.returncode != 0 and not saved_profiles:
+                            for prof in _get_saved_wifi_connections().get(ssid, []):
+                                if prof['uuid'] not in prior_uuids:
+                                    _run_nmcli(['connection', 'delete', 'uuid', prof['uuid']], timeout=5)
+
+                if res.returncode != 0:
+                    msg = (res.stderr or res.stdout or 'Connection failed').strip()
+                    last_line = msg.splitlines()[-1] if msg else 'Connection failed'
+                    self._send_json(400, {'ok': False, 'error': last_line})
+                    return
+
+                self._send_json(200, {'ok': True, **_wifi_status(rescan=False)})
+                return
+
+            self._send_json(400, {'ok': False, 'error': 'Unknown action'})
+        except Exception as e:
+            self._send_json(500, {'ok': False, 'error': str(e)})
+
     def do_POST(self):
         if self.path.startswith('/proxy'):
             self.handle_proxy()
@@ -1409,6 +1724,9 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
             return
         if self.path.startswith('/api/system'):
             self.handle_system()
+            return
+        if self.path.startswith('/api/wifi'):
+            self.handle_wifi()
             return
         
         self.send_response(404)
@@ -1441,6 +1759,10 @@ class ProxyHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
 
         if self.path.startswith('/api/system'):
             self.handle_system()
+            return
+
+        if self.path.startswith('/api/wifi'):
+            self.handle_wifi()
             return
 
         # Clean path to serve static files (strip any ?query cache-buster)

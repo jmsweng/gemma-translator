@@ -1660,3 +1660,376 @@ body {
   cursor: pointer;
   touch-action: none;
 }
+
+/* ---- Wi-Fi network manager & on-screen keyboard (480x320) ---- */
+
+.wifi-open-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.wifi-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1080;
+  background: var(--bg-black);
+  color: var(--red-bright);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.wifi-header {
+  height: 34px;
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--border-color);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.wifi-header h2 {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--red-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+.wifi-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.wifi-status-bar {
+  flex-shrink: 0;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  border-bottom: 1px dashed var(--border-color);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wifi-error {
+  flex-shrink: 0;
+  background: var(--red-bright);
+  color: var(--bg-black);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wifi-list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wifi-empty {
+  padding: 18px 8px;
+  text-align: center;
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.wifi-row {
+  width: 100%;
+  min-height: 40px;
+  flex-shrink: 0;
+  padding: 6px 8px;
+  background: var(--bg-black);
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+  color: var(--red-bright);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.wifi-row:active,
+.wifi-row.pressed {
+  background: var(--red-bright);
+  color: var(--bg-black);
+}
+
+.wifi-row.pressed .wifi-pill {
+  border-color: var(--bg-black);
+  color: var(--bg-black);
+}
+
+.wifi-row.pressed .wifi-pill.active {
+  background: var(--bg-black);
+  color: var(--red-bright);
+}
+
+.wifi-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wifi-ssid {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wifi-pill {
+  flex-shrink: 0;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+  line-height: 1.2;
+}
+
+.wifi-pill.active {
+  background: var(--red-bright);
+  color: var(--bg-black);
+}
+
+.wifi-row-meta {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wifi-icon {
+  display: block;
+}
+
+.wifi-chevron {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.wifi-saved-section {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wifi-section-label {
+  font-size: 10px;
+  font-weight: 700;
+  opacity: 0.75;
+}
+
+.wifi-saved-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.wifi-detail {
+  flex: 1;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.wifi-detail-summary {
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+  padding: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.wifi-detail-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wifi-action-btn {
+  min-height: 40px;
+  font-size: 13px;
+}
+
+.wifi-join-body {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 5px 6px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wifi-input-row {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.wifi-input-row input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  background: var(--bg-black);
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+  color: var(--red-bright);
+  padding: 2px 8px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.wifi-input-row input:focus {
+  outline: none;
+}
+
+.wifi-hidden-fields {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.wifi-field-btn {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 2px 6px;
+  background: var(--bg-black);
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+  color: var(--red-bright);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wifi-field-btn.active {
+  background: var(--red-bright);
+  color: var(--bg-black);
+}
+
+.wifi-field-label {
+  flex-shrink: 0;
+  font-weight: 700;
+  opacity: 0.8;
+}
+
+.wifi-field-val {
+  flex: 1;
+  min-width: 0;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* On-screen keyboard sized for 480x320 resistive touch */
+.touch-kb {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.touch-kb-row {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 3px;
+}
+
+.touch-kb-row.row-indent {
+  padding: 0 14px;
+}
+
+.touch-kb-key {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 2px;
+  background: var(--bg-black);
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+  color: var(--red-bright);
+  font-size: 15px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.touch-kb-key.key-fn {
+  flex: 1.45;
+  font-size: 11px;
+}
+
+.touch-kb-key.key-space {
+  flex: 3.2;
+  font-size: 11px;
+}
+
+.touch-kb-key.key-submit {
+  flex: 2;
+  font-size: 13px;
+  background: var(--red-bright);
+  color: var(--bg-black);
+}
+
+.touch-kb-key.active,
+.touch-kb-key:active,
+.touch-kb-key.pressed {
+  background: var(--red-bright);
+  color: var(--bg-black);
+}
+
+.touch-kb-key.key-submit.pressed,
+.touch-kb-key.key-submit:active {
+  background: var(--bg-black);
+  color: var(--red-bright);
+}
+
+.touch-kb-key:disabled {
+  opacity: 0.4;
+}
