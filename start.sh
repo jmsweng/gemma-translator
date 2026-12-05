@@ -204,6 +204,7 @@ if [ "$PROD_MODE" -eq 1 ]; then
     echo "[start.sh] LiteRT-LM PID: $LITERT_PID"
     echo "[start.sh] API Server PID: $API_PID"
     echo "[start.sh] Access the UI at http://localhost:${API_PORT}"
+    wait -n "$LITERT_PID" "$API_PID"
 else
     # Start web UI server
     echo "[start.sh] Starting Web UI on port ${WEB_PORT}..."
@@ -215,9 +216,8 @@ else
     echo "[start.sh] API Server PID: $API_PID"
     echo "[start.sh] Web UI PID: $WEB_PID"
     echo "[start.sh] Access the UI at http://localhost:${WEB_PORT}"
+    wait -n "$LITERT_PID" "$API_PID" "$WEB_PID"
 fi
 
-# Wait for any child to exit (then the trap will clean up the others)
-wait -n
 echo "[start.sh] A child process exited. Shutting down."
 exit 1
